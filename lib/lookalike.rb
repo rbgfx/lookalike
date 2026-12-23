@@ -543,7 +543,7 @@ module Lookalike
           "#{"<img src='#{relative.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
       end.join
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
-        "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}.compare{position:relative;display:inline-block}.compare img{display:block;max-width:100%}.compare .actual{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}</style>" \
+        "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
         "#{body}<script>document.querySelectorAll('section').forEach(s=>{const range=s.querySelector('input');if(range)range.oninput=()=>s.querySelector('.actual').style.clipPath=`inset(0 ${100-range.value}% 0 0)`;});</script>")
       File.write(File.join(@output_dir, "results.json"), JSON.generate(results))
       path
