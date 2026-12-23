@@ -194,6 +194,19 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "lists failures first in reports with their status and difference" do
+    with_snapshots(update: "1") do |config|
+      image = Tessel::Image.new(2, 1, fill: "#ff0000")
+      %w[a/passing b/failing].each { |name| Lookalike.assert_snapshot(image, name) }
+      ENV.delete("LOOKALIKE_UPDATE")
+      Lookalike.assert_snapshot(image, "a/passing")
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(2, 1), "b/failing") }.to raise_error(Lookalike::Mismatch)
+
+      html = File.read(Lookalike::Report.new(config.output_dir).write)
+      expect(html.scan(%r{<h2>(.*?)</h2><p>(.*?)</p>})).to eq([["b/failing", "failed, 2 differing pixels"], ["a/passing", "passed, 0 differing pixels"]])
+    end
+  end
+
   it "ignores only intermediate antialiasing pixels on a contrasting edge" do
     expected = Tessel::Image.new(3, 1, fill: "#ffffff")
     actual = expected.dup

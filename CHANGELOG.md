@@ -11,6 +11,7 @@
 - Add comparison options and `--exit-code` to `lookalike diff`.
 - Add `--snapshots` and `--output` to `lookalike approve` for projects with their own directories.
 - Report command-line mistakes without a backtrace.
+- List failed snapshots first in reports, with their status and difference count.
 
 ## [0.1.2] - 2026-09-26
 

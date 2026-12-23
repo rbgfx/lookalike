@@ -470,13 +470,22 @@ module Lookalike
     def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")])
       path = File.join(@output_dir, "index.html")
       FileUtils.mkdir_p(@output_dir)
-      body = entries.map do |actual|
+      results = Dir[File.join(@output_dir, "results", "*.json")].filter_map do |file|
+        JSON.parse(File.read(file))
+      rescue JSON::ParserError
+        nil
+      end
+      results_by_image = results.to_h { |result| [File.expand_path(result["actual"]), result] }
+      failed, others = entries.partition { |actual| results_by_image.dig(File.expand_path(actual), "status") == "failed" }
+      body = (failed + others).map do |actual|
+        result = results_by_image[File.expand_path(actual)]
+        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels")}</p>" if result
         base = actual.delete_suffix(".actual.png")
         expected = "#{base}.expected.png"
         diff = "#{base}.diff.png"
         name = base.delete_prefix("#{@output_dir}/")
         relative = ->(file) { ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
-        "<section><h2>#{ERB::Util.html_escape(name)}</h2>" \
+        "<section><h2>#{ERB::Util.html_escape(name)}</h2>#{summary}" \
           "<div class='compare'><img src='#{relative.call(expected)}' alt='expected'>" \
           "<img class='actual' src='#{relative.call(actual)}' alt='actual'></div>" \
           "<input type='range' min='0' max='100' value='50' aria-label='actual image coverage'>" \
@@ -485,11 +494,6 @@ module Lookalike
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
         "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}.compare{position:relative;display:inline-block}.compare img{display:block;max-width:100%}.compare .actual{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}</style>" \
         "#{body}<script>document.querySelectorAll('section').forEach(s=>{const range=s.querySelector('input');range.oninput=()=>s.querySelector('.actual').style.clipPath=`inset(0 ${100-range.value}% 0 0)`;});</script>")
-      results = Dir[File.join(@output_dir, "results", "*.json")].filter_map do |file|
-        JSON.parse(File.read(file))
-      rescue JSON::ParserError
-        nil
-      end
       File.write(File.join(@output_dir, "results.json"), JSON.generate(results))
       path
     end

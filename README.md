@@ -22,7 +22,7 @@ Lookalike turns rendered images into visual regression tests. It compares Tessel
 - Optional antialiasing detection for cleaner UI and text snapshots.
 - RSpec, Minitest, and Test::Unit assertion helpers.
 - Snapshot approval flow for local development and CI.
-- HTML reports with an expected/actual overlay slider.
+- HTML reports that list failures first, with an expected/actual overlay slider.
 
 ## Installation
 
