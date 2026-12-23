@@ -4,36 +4,64 @@
 require "optparse"
 require "lookalike"
 
+USAGE = <<~TEXT
+  usage: lookalike report [DIR]
+         lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
+                        [--max-diff-pixels N] [--ignore-antialiasing] [--exit-code]
+         lookalike approve NAME|--all [--snapshots DIR] [--output DIR]
+TEXT
+
 command = ARGV.shift
-case command
-when "report"
-  puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write
-when "diff"
-  expected, actual = ARGV.shift(2)
-  output = nil
-  OptionParser.new { |opts| opts.on("-o PATH") { |path| output = path } }.parse!(ARGV)
-  result = Lookalike.compare(expected, actual, mode: :channel)
-  result.diff_image&.write(output) if output
-  puts "#{result.diff_pixels} differing pixels"
-when "approve"
-  name = ARGV.shift
-  store = Lookalike::Store.new
-  names = if name == "--all"
-    Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].map do |file|
-      file.delete_prefix("#{Lookalike.config.output_dir}/").delete_suffix(".actual.png")
+begin
+  case command
+  when "report"
+    puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write
+  when "diff"
+    options = { mode: :channel }
+    output = nil
+    exit_code = false
+    OptionParser.new do |opts|
+      opts.on("-o PATH") { |path| output = path }
+      opts.on("--mode MODE") { |mode| options[:mode] = mode }
+      opts.on("--threshold N", Float) { |value| options[:threshold] = value }
+      opts.on("--max-delta N", Integer) { |value| options[:max_delta] = value }
+      opts.on("--max-diff-pixels N", Integer) { |value| options[:max_diff_pixels] = value }
+      opts.on("--ignore-antialiasing") { options[:ignore_antialiasing] = true }
+      opts.on("--exit-code") { exit_code = true }
+    end.parse!(ARGV)
+    abort USAGE unless ARGV.length == 2
+    result = Lookalike.compare(*ARGV, **options)
+    result.diff_image&.write(output) if output
+    puts "#{result.diff_pixels} differing pixels"
+    exit 1 if exit_code && !result.match?
+  when "approve"
+    all = false
+    OptionParser.new do |opts|
+      opts.on("--all") { all = true }
+      opts.on("--snapshots DIR") { |directory| Lookalike.config.snapshot_dir = directory }
+      opts.on("--output DIR") { |directory| Lookalike.config.output_dir = directory }
+    end.parse!(ARGV)
+    abort USAGE if !all && ARGV.empty?
+    store = Lookalike::Store.new
+    names = if all
+      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].map do |file|
+        file.delete_prefix("#{Lookalike.config.output_dir}/").delete_suffix(".actual.png")
+      end
+    else
+      ARGV.first(1)
+    end
+    names.each do |entry|
+      source = store.output_path(entry, "actual")
+      destination = store.path(entry)
+      raise ArgumentError, "actual image is missing: #{source}" unless File.file?(source)
+      FileUtils.mkdir_p(File.dirname(destination))
+      FileUtils.cp(source, destination)
+      puts destination
     end
   else
-    [name]
+    abort USAGE
   end
-  names.each do |entry|
-    source = store.output_path(entry, "actual")
-    destination = store.path(entry)
-    raise ArgumentError, "actual image is missing: #{source}" unless File.file?(source)
-    FileUtils.mkdir_p(File.dirname(destination))
-    FileUtils.cp(source, destination)
-    puts destination
-  end
-else
-  warn "usage: lookalike report [DIR] | diff EXPECTED ACTUAL [-o PATH] | approve NAME|--all"
-  exit 1
+rescue ArgumentError, SystemCallError, OptionParser::ParseError => e
+  warn "lookalike: #{e.message}"
+  exit 2
 end

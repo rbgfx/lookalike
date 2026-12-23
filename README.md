@@ -74,10 +74,22 @@ Missing snapshots are pending locally. Approve them with:
 LOOKALIKE_UPDATE=1 bundle exec rake
 lookalike approve NAME
 lookalike approve --all
+lookalike approve --all --snapshots spec/snapshots --output tmp/lookalike
 lookalike report tmp/lookalike
 ~~~
 
 Set <code>CI</code> to make missing snapshots fail.
+
+Compare two files without a test suite. `--exit-code` makes the command exit
+with status 1 when the images do not match:
+
+~~~sh
+lookalike diff expected.png actual.png -o diff.png
+lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit-code
+~~~
+
+The other limits are `--max-delta`, `--max-diff-pixels`, and
+`--ignore-antialiasing`. They match the options of `Lookalike.compare`.
 
 ## Development
 

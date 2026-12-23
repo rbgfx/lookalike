@@ -8,6 +8,9 @@
 - Remove the diff of an earlier failure once a snapshot passes, and show the expected image of passing snapshots in reports.
 - Say that a snapshot is missing in CI instead of reporting a mismatch with no diff.
 - Show the full name of nested snapshots in reports.
+- Add comparison options and `--exit-code` to `lookalike diff`.
+- Add `--snapshots` and `--output` to `lookalike approve` for projects with their own directories.
+- Report command-line mistakes without a backtrace.
 
 ## [0.1.2] - 2026-09-26
 

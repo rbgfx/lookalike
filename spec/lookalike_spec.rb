@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require "open3"
+require "rbconfig"
 require "tmpdir"
 
 RSpec.describe Lookalike do
@@ -158,6 +160,40 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "compares two files from the command line with a chosen mode and exit status" do
+    Dir.mktmpdir do |directory|
+      expected = File.join(directory, "expected.png")
+      actual = File.join(directory, "actual.png")
+      Tessel::Image.new(2, 1, fill: [100, 100, 100, 255]).write(expected)
+      Tessel::Image.new(2, 1, fill: [102, 100, 100, 255]).write(actual)
+
+      expect(run_cli("diff", expected, actual)).to eq(["2 differing pixels\n", 0])
+      expect(run_cli("diff", expected, actual, "--exit-code")).to eq(["2 differing pixels\n", 1])
+      expect(run_cli("diff", expected, actual, "--exit-code", "--max-delta", "2")).to eq(["0 differing pixels\n", 0])
+      expect(run_cli("diff", "--mode", "perceptual", "--exit-code", expected, actual)).to eq(["0 differing pixels\n", 0])
+      expect(run_cli("diff", expected, actual, "--exit-code", "--max-diff-pixels", "2").last).to eq(0)
+      output, status = run_cli("diff", expected, File.join(directory, "missing.png"))
+      expect([output.lines.length, output.start_with?("lookalike: "), status]).to eq([1, true, 2])
+      expect(run_cli("diff", expected).first).to start_with("usage:")
+    end
+  end
+
+  it "approves snapshots in chosen directories from the command line" do
+    Dir.mktmpdir do |directory|
+      snapshots = File.join(directory, "spec", "snapshots")
+      output = File.join(directory, "out")
+      FileUtils.mkdir_p(File.join(output, "nested"))
+      image = Tessel::Image.new(1, 1, fill: "#ff0000")
+      image.write(File.join(output, "nested", "a.actual.png"))
+      image.write(File.join(output, "b@metal.actual.png"))
+
+      expect(run_cli("approve", "--all", "--snapshots", snapshots, "--output", output).last).to eq(0)
+      approved = Dir[File.join(snapshots, "**", "*.png")].map { |path| path.delete_prefix("#{snapshots}/") }
+      expect(approved).to contain_exactly("nested/a.png", "b@metal.png")
+      expect(run_cli("approve").first).to start_with("usage:")
+    end
+  end
+
   it "ignores only intermediate antialiasing pixels on a contrasting edge" do
     expected = Tessel::Image.new(3, 1, fill: "#ffffff")
     actual = expected.dup
@@ -181,6 +217,12 @@ RSpec.describe Lookalike do
       html = File.read(Lookalike::Report.new(dir).write)
       expect(html).to include("nested/sample.actual.png", "nested/sample.expected.png", "type='range'", "clipPath")
     end
+  end
+
+  def run_cli(*arguments)
+    root = File.expand_path("..", __dir__)
+    output, status = Open3.capture2e(RbConfig.ruby, "-I#{File.join(root, "lib")}", File.join(root, "exe", "lookalike"), *arguments)
+    [output, status.exitstatus]
   end
 
   def with_snapshots(update: nil, ci: nil)
