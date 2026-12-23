@@ -89,8 +89,28 @@ lookalike diff expected.png actual.png -o diff.png
 lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit-code
 ~~~
 
-The other limits are `--max-delta`, `--max-diff-pixels`, and
+The other limits are `--max-delta`, `--max-diff-pixels`, `--max-diff-ratio`, and
 `--ignore-antialiasing`. They match the options of `Lookalike.compare`.
+
+### Limits
+
+A comparison passes when no pixel differs by more than the threshold. Allow a
+few pixels with `max_diff_pixels`, or a share of the image with
+`max_diff_ratio`. A ratio suits a suite with images of many sizes. The larger of
+the two limits applies:
+
+~~~ruby
+Lookalike.configure do |config|
+  config.max_diff_ratio = 0.001
+end
+
+assert_snapshot(render_scene, "home", max_diff_ratio: 0.01)
+~~~
+
+A failure message shows the ratio that the snapshot needs to pass. An image that
+changes its size always fails.
+
+### Ignored regions
 
 Leave out parts that change on every run, such as a clock. Each region is
 `[x, y, width, height]` in pixels:

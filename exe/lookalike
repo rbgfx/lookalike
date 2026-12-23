@@ -7,7 +7,8 @@ require "lookalike"
 USAGE = <<~TEXT
   usage: lookalike report [DIR]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
-                        [--max-diff-pixels N] [--ignore-antialiasing] [--ignore-region X,Y,W,H]... [--exit-code]
+                        [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
+                        [--ignore-region X,Y,W,H]... [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
 TEXT
 
@@ -33,6 +34,7 @@ begin
       opts.on("--threshold N", Float) { |value| options[:threshold] = value }
       opts.on("--max-delta N", Integer) { |value| options[:max_delta] = value }
       opts.on("--max-diff-pixels N", Integer) { |value| options[:max_diff_pixels] = value }
+      opts.on("--max-diff-ratio N", Float) { |value| options[:max_diff_ratio] = value }
       opts.on("--ignore-antialiasing") { options[:ignore_antialiasing] = true }
       opts.on("--ignore-region X,Y,W,H", Array) { |region| (options[:ignore_regions] ||= []) << region.map { |value| Integer(value) } }
       opts.on("--exit-code") { exit_code = true }

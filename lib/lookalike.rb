@@ -29,6 +29,7 @@ module Lookalike
       "Snapshot mismatch: #{@name}\n" \
         "#{"  size        : #{@result.size_change}\n" if @result.size_change}" \
         "  diff pixels : #{@result.diff_pixels}\n" \
+        "  diff ratio  : #{format("%.5f", @result.diff_ratio.ceil(5))}\n" \
         "  max delta   : #{@result.max_delta}\n" \
         "  diff bbox   : #{@result.bounding_box.inspect}\n" \
         "  expected    : #{@expected_path}\n" \
@@ -56,6 +57,12 @@ module Lookalike
       @matched
     end
 
+    # The share of differing pixels, from 0.0 to 1.0. Images of different sizes count the area that holds both.
+    def diff_ratio
+      total = [expected.width, actual.width].max * [expected.height, actual.height].max
+      total.zero? ? 0.0 : diff_pixels.fdiv(total)
+    end
+
     # Describes the sizes when they differ.
     def size_change
       sizes = [expected, actual].map { |image| "#{image.width}x#{image.height}" }
@@ -63,13 +70,13 @@ module Lookalike
     end
 
     def to_h
-      { "match" => match?, "diff_pixels" => diff_pixels, "max_delta" => max_delta,
+      { "match" => match?, "diff_pixels" => diff_pixels, "diff_ratio" => diff_ratio, "max_delta" => max_delta,
         "bounding_box" => bounding_box, "mode" => mode.to_s }
     end
   end
 
   class Config
-    attr_accessor :snapshot_dir, :output_dir, :default_mode, :threshold, :max_diff_pixels
+    attr_accessor :snapshot_dir, :output_dir, :default_mode, :threshold, :max_diff_pixels, :max_diff_ratio
     attr_reader :variants
 
     def initialize
@@ -78,6 +85,7 @@ module Lookalike
       @default_mode = :perceptual
       @threshold = 0.1
       @max_diff_pixels = 0
+      @max_diff_ratio = 0
       @variants = {}
     end
 
@@ -288,18 +296,22 @@ module Lookalike
     yield config
   end
 
-  def compare(expected, actual, mode: config.default_mode, max_delta: 0, allowed_pixels: config.max_diff_pixels, max_diff_pixels: nil, threshold: config.threshold, ignore_antialiasing: false, ignore_regions: [])
+  def compare(expected, actual, mode: config.default_mode, max_delta: 0, allowed_pixels: config.max_diff_pixels, max_diff_pixels: nil, max_diff_ratio: config.max_diff_ratio, threshold: config.threshold, ignore_antialiasing: false, ignore_regions: [])
     mode = mode.to_sym
     raise ArgumentError, "unknown comparison mode: #{mode}" unless %i[channel perceptual].include?(mode)
     allowed_pixels = max_diff_pixels unless max_diff_pixels.nil?
     allowed_pixels = Integer(allowed_pixels)
     raise ArgumentError, "allowed pixels must not be negative" if allowed_pixels.negative?
+    max_diff_ratio = Float(max_diff_ratio)
+    raise ArgumentError, "max diff ratio must be between 0 and 1" unless (0..1).cover?(max_diff_ratio)
     max_delta = Integer(max_delta)
     raise ArgumentError, "max delta must be between 0 and 255" unless max_delta.between?(0, 255)
     threshold = Float(threshold)
     raise ArgumentError, "threshold must be finite and non-negative" unless threshold.finite? && !threshold.negative?
-    options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
     expected = Input.normalize(expected)
+    # Rounding first keeps 0.29 of 100 pixels at 29 despite the float error.
+    allowed_pixels = [allowed_pixels, (max_diff_ratio * expected.width * expected.height).round(6).floor].max
+    options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
     original = Input.normalize(actual)
     actual = hide_regions(expected, original, ignore_regions)
     unless expected.width == actual.width && expected.height == actual.height

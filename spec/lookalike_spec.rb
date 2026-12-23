@@ -180,6 +180,42 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "allows a share of the pixels to differ, whatever the image size" do
+    changed = ->(scale) { [Tessel::Image.new(10 * scale, 10 * scale), Tessel::Image.new(10 * scale, 10 * scale).fill_rect(0, 0, 10 * scale, scale, "#ff0000")] }
+
+    [1, 3].each do |scale|
+      images = changed.call(scale)
+      expect(Lookalike.compare(*images, max_diff_ratio: 0.1).match?).to be(true)
+      expect(Lookalike.compare(*images, max_diff_ratio: 0.099).match?).to be(false)
+      expect(Lookalike.compare(*images).diff_ratio).to eq(0.1)
+    end
+    expect(Lookalike.compare(*changed.call(1), max_diff_ratio: 0.01, max_diff_pixels: 10).match?).to be(true)
+    twenty_nine = Tessel::Image.new(100, 1).fill_rect(0, 0, 29, 1, "#ff0000")
+    expect(Lookalike.compare(Tessel::Image.new(100, 1), twenty_nine, max_diff_ratio: 0.29).match?).to be(true)
+    wider = Lookalike.compare(Tessel::Image.new(4, 1), Tessel::Image.new(5, 1), max_diff_ratio: 1)
+    expect([wider.match?, wider.diff_ratio]).to eq([false, 0.2])
+    expect(Lookalike.compare(Tessel::Image.new(0, 0), Tessel::Image.new(0, 0)).diff_ratio).to eq(0.0)
+    [-0.1, 1.1, Float::NAN].each { |ratio| expect { Lookalike.compare(*changed.call(1), max_diff_ratio: ratio) }.to raise_error(ArgumentError, /between 0 and 1/) }
+  end
+
+  it "applies a ratio from the configuration and the command line, and reports one that passes" do
+    with_snapshots(update: "1") do |config|
+      Lookalike.assert_snapshot(Tessel::Image.new(30, 10), "scene")
+      ENV.delete("LOOKALIKE_UPDATE")
+      changed = Tessel::Image.new(30, 10).fill_rect(0, 0, 4, 1, "#ff0000")
+      expect { Lookalike.assert_snapshot(changed, "scene") }.to raise_error(Lookalike::Mismatch) { |error|
+        ratio = error.message[/diff ratio  : (\S+)/, 1]
+        expect(Float(ratio)).to be_within(0.0001).of(4 / 300.0)
+        config.max_diff_ratio = Float(ratio)
+      }
+      expect(Lookalike.assert_snapshot(changed, "scene").match?).to be(true)
+
+      paths = %w[expected actual].map { |kind| File.join(config.output_dir, "scene.#{kind}.png") }
+      expect(run_cli("diff", *paths, "--exit-code", "--max-diff-ratio", "0.02").last).to eq(0)
+      expect(run_cli("diff", *paths, "--exit-code", "--max-diff-ratio", "0.01").last).to eq(1)
+    end
+  end
+
   it "names both sizes when an image changes size" do
     with_snapshots do |config|
       expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 2), "scene") }.to raise_error(Lookalike::Pending)
