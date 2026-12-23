@@ -18,6 +18,8 @@
 - Report command-line mistakes without a backtrace.
 - List failed snapshots first in reports, with their status and difference count.
 - Fix image links in reports for a directory with a trailing slash.
+- Keep the results of an output directory that was moved, such as one downloaded from CI. `lookalike report` showed no status for it, and `lookalike approve --all` also approved snapshots that had passed.
+- Show a new image alone in reports instead of next to a broken link.
 - Count passing snapshots as assertions in Minitest and Test::Unit.
 
 ## [0.1.2] - 2026-09-26

@@ -53,8 +53,8 @@ begin
     store = Lookalike::Store.new
     names = if all
       # A passing image may still differ within the limits, so approving it would let the snapshot drift.
-      passed = Lookalike::Report.new.results.filter_map { |result| File.expand_path(result["actual"]) if result["status"] == "passed" }
-      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].reject { |file| passed.include?(File.expand_path(file)) }.map do |file|
+      results = Lookalike::Report.new.results_by_image
+      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].reject { |file| results.dig(File.expand_path(file), "status") == "passed" }.map do |file|
         file.delete_prefix("#{Lookalike.config.output_dir}/").delete_suffix(".actual.png")
       end
     else

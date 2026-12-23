@@ -259,6 +259,35 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "keeps the results of an output directory that was moved, as after a download from CI" do
+    with_snapshots(update: "1") do |config|
+      image = Tessel::Image.new(2, 1, fill: "#646464")
+      Lookalike.assert_snapshot(image, "close", variant: :metal)
+      Lookalike.assert_snapshot(image, "far")
+      ENV.delete("LOOKALIKE_UPDATE")
+      Lookalike.assert_snapshot(Tessel::Image.new(2, 1, fill: "#656565"), "close", variant: :metal)
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(2, 1), "far") }.to raise_error(Lookalike::Mismatch)
+      moved = "#{config.output_dir}-from-ci"
+      File.rename(config.output_dir, moved)
+
+      html = File.read(Lookalike::Report.new(moved).write)
+      expect(html.scan(%r{<h2>(.*?)</h2><p>(\w+)})).to eq([%w[far failed], %w[close@metal passed]])
+      expect(run_cli("approve", "--all", "--snapshots", config.snapshot_dir, "--output", moved)).to eq(["#{config.snapshot_dir}/far.png\n", 0])
+    end
+  end
+
+  it "shows a new image alone in reports, without a link to a missing file" do
+    with_snapshots(ci: "1") do |config|
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(1, 1), "new") }.to raise_error(Lookalike::Mismatch)
+      html = File.read(Lookalike::Report.new(config.output_dir).write)
+
+      images = html.scan(/<img[^>]*src='([^']+)'/).flatten
+      expect(images).to eq(["new.actual.png"])
+      expect(html).to include("no expected image")
+      expect(html).not_to include("type='range'")
+    end
+  end
+
   it "writes relative report paths for a directory with a trailing slash" do
     Dir.mktmpdir do |directory|
       Tessel::Image.new(1, 1).write(File.join(directory, "sample.actual.png"))
@@ -306,6 +335,7 @@ RSpec.describe Lookalike do
       path = File.join(dir, "nested", "sample.actual.png")
       FileUtils.mkdir_p(File.dirname(path))
       Tessel::Image.new(1, 1).write(path)
+      Tessel::Image.new(1, 1).write(path.sub("actual", "expected"))
       html = File.read(Lookalike::Report.new(dir).write)
       expect(html).to include("nested/sample.actual.png", "nested/sample.expected.png", "type='range'", "clipPath")
     end
