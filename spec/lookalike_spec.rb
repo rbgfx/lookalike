@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "bundler"
 require "open3"
 require "rbconfig"
 require "tmpdir"
@@ -157,6 +158,45 @@ RSpec.describe Lookalike do
         expect(error.message).to start_with("Snapshot missing: scene\n")
         expect(error.diff_path).to be_nil
       }
+    end
+  end
+
+  it "names the command that approves a failed snapshot" do
+    with_snapshots(update: "1") do |config|
+      Lookalike.assert_snapshot(Tessel::Image.new(2, 2, fill: "#ffffff"), "ui/two words")
+      ENV.delete("LOOKALIKE_UPDATE")
+      changed = Tessel::Image.new(2, 2, fill: "#000000")
+      expect { Lookalike.assert_snapshot(changed, "ui/two words", variant: :dark) }.to raise_error(Lookalike::Mismatch) { |error|
+        command = error.message[/to approve  : lookalike (.+)/, 1].shellsplit
+        expect(command).to eq(["approve", "ui/two words@dark", "--snapshots", config.snapshot_dir, "--output", config.output_dir])
+        expect(run_cli(*command).last).to eq(0)
+      }
+      expect(Lookalike.assert_snapshot(changed, "ui/two words", variant: :dark)).to be_match
+    end
+    error = Lookalike::Mismatch.new("home", result: nil, actual_path: "tmp/lookalike/home.actual.png", missing: true)
+    expect(error.message).to end_with("  to approve  : lookalike approve home")
+  end
+
+  {
+    "rspec" => ['RSpec.describe("scene") { it("draws") { expect(IMAGE).to match_snapshot("scene", max_delta: 1) } }', ["1 pending", "1 example, 0 failures", "1 example, 1 failure"]],
+    "minitest" => ['require "minitest/autorun"; class SceneTest < Minitest::Test; def test_draws = assert_snapshot(IMAGE, "scene"); end', ["1 skips", "1 assertions, 0 failures", "1 failures"]],
+    "test_unit" => ['class SceneTest < Test::Unit::TestCase; def test_draws = assert_snapshot(IMAGE, "scene"); end', ["1 pendings", "1 assertions, 0 failures", "1 failures"]]
+  }.each do |framework, (suite, summaries)|
+    it "adds snapshot assertions to #{framework} when its file is required" do
+      Dir.mktmpdir do |directory|
+        script = File.join(directory, "scene_spec.rb")
+        File.write(script, "require 'lookalike/#{framework}'\nIMAGE = Tessel::Image.new(2, 2, fill: ENV.fetch('COLOR'))\n#{suite}\n")
+        command = framework == "rspec" ? ["-rrspec/autorun"] : []
+        outputs = ["#ffffff", "#ffffff", "#000000"].map do |color|
+          environment = { "COLOR" => color, "CI" => nil, "LOOKALIKE_UPDATE" => nil }
+          Bundler.with_unbundled_env do
+            Open3.capture2e(environment, RbConfig.ruby, *$LOAD_PATH.map { |path| "-I#{path}" }, *command, script, chdir: directory).first
+          end
+        end
+
+        outputs.zip(summaries).each { |output, summary| expect(output).to include(summary) }
+        expect(outputs.last).to include("to approve  : lookalike approve scene")
+      end
     end
   end
 

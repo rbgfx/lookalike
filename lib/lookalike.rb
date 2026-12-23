@@ -4,6 +4,7 @@ require "json"
 require "erb"
 require "digest"
 require "fileutils"
+require "shellwords"
 require "tessel"
 
 require_relative "lookalike/version"
@@ -24,7 +25,7 @@ module Lookalike
     end
 
     def format_message
-      return "Snapshot missing: #{@name}\n  expected    : #{@expected_path}\n  actual      : #{@actual_path}" if @missing
+      return "Snapshot missing: #{@name}\n  expected    : #{@expected_path}\n  actual      : #{@actual_path}#{approval}" if @missing
 
       "Snapshot mismatch: #{@name}\n" \
         "#{"  size        : #{@result.size_change}\n" if @result.size_change}" \
@@ -34,7 +35,22 @@ module Lookalike
         "  diff bbox   : #{@result.bounding_box.inspect}\n" \
         "  expected    : #{@expected_path}\n" \
         "  actual      : #{@actual_path}\n" \
-        "  diff        : #{@diff_path}"
+        "  diff        : #{@diff_path}#{approval}"
+    end
+
+    private
+
+    # The file name holds the variant, which the snapshot name leaves out.
+    def approval
+      return unless @actual_path
+
+      defaults = Config.new
+      snapshot_dir = Lookalike.config.snapshot_dir.to_s
+      output_dir = Lookalike.config.output_dir.to_s.chomp("/")
+      command = ["lookalike", "approve", @actual_path.delete_prefix("#{output_dir}/").delete_suffix(".actual.png")]
+      command.push("--snapshots", snapshot_dir) unless snapshot_dir == defaults.snapshot_dir
+      command.push("--output", output_dir) unless output_dir == defaults.output_dir
+      "\n  to approve  : #{command.shelljoin}"
     end
   end
   class Pending < Error; end

@@ -60,26 +60,68 @@ result = Lookalike.compare("expected.png", actual, mode: :channel, max_delta: 1)
 abort result.inspect unless result.match?
 ~~~
 
-For snapshot assertions, include <code>Lookalike::Assertions</code> in the test
-context:
+### Snapshots in RSpec
 
 ~~~ruby
-include Lookalike::Assertions
+require "lookalike/rspec"
 
-assert_snapshot(render_scene, "home")
+RSpec.describe "the status badge" do
+  it "is green after a passing build" do
+    badge = Tessel::Image.new(120, 24, fill: "#15803d")
+    expect(badge).to match_snapshot("badge/pass")
+  end
+end
 ~~~
 
-Missing snapshots are pending locally. Approve them with:
+### Snapshots in Minitest and Test::Unit
+
+Require `lookalike/minitest` or `lookalike/test_unit`. Every test then has
+`assert_snapshot`, which takes the same options as `match_snapshot`:
+
+~~~ruby
+require "minitest/autorun"
+require "lookalike/minitest"
+
+class BadgeTest < Minitest::Test
+  def test_pass
+    badge = Tessel::Image.new(120, 24, fill: "#15803d")
+    assert_snapshot(badge, "badge/pass")
+  end
+end
+~~~
+
+Include `Lookalike::Assertions` yourself to use `assert_snapshot` anywhere else.
+
+### From the first run to an approved change
+
+1. The first run writes `test/snapshots/badge/pass.png` and marks the test as
+   pending. Look at the image and commit it. With `CI` set, a missing snapshot
+   fails instead.
+2. Later runs compare with that image. A failure names the expected, actual, and
+   difference images in `tmp/lookalike`, which you can keep out of Git.
+   `lookalike report` puts them on one HTML page.
+3. When the new image is right, run the `lookalike approve` command at the end of
+   the failure message and commit the changed snapshot.
 
 ~~~sh
-LOOKALIKE_UPDATE=1 bundle exec rake
-lookalike approve NAME...
+lookalike report
+lookalike approve badge/pass
 lookalike approve --all
 lookalike approve --all --snapshots spec/snapshots --output tmp/lookalike
-lookalike report tmp/lookalike
+LOOKALIKE_UPDATE=1 bundle exec rake
 ~~~
 
-`approve --all` skips snapshots that passed. Set <code>CI</code> to make missing snapshots fail.
+`approve --all` skips snapshots that passed. `LOOKALIKE_UPDATE=1` runs the tests
+and approves every image, and `LOOKALIKE_UPDATE='badge/*'` only those with a
+matching name. Set other directories in the test helper:
+
+~~~ruby
+Lookalike.configure do |config|
+  config.snapshot_dir = "spec/snapshots"
+end
+~~~
+
+### Compare files
 
 Compare two files without a test suite. `--exit-code` makes the command exit
 with status 1 when the images do not match. Mistakes in the command exit with 2:
@@ -122,7 +164,7 @@ Lookalike.configure do |config|
   config.max_diff_ratio = 0.001
 end
 
-assert_snapshot(render_scene, "home", max_diff_ratio: 0.01)
+assert_snapshot(badge, "badge/pass", max_diff_ratio: 0.01)
 ~~~
 
 A failure message shows the ratio that the snapshot needs to pass. An image that
@@ -134,7 +176,7 @@ Leave out parts that change on every run, such as a clock. Each region is
 `[x, y, width, height]` in pixels:
 
 ~~~ruby
-assert_snapshot(render_scene, "home", ignore_regions: [[10, 10, 120, 24]])
+assert_snapshot(badge, "badge/pass", ignore_regions: [[10, 10, 120, 24]])
 ~~~
 
 ~~~sh
