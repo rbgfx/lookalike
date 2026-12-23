@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Speed up comparisons and diff images by checking only the pixels that differ.
+- Speed up comparisons and diff images by checking only the pixels that differ, once.
 - Write a separate snapshot when `LOOKALIKE_UPDATE` updates a variant, instead of replacing the shared snapshot.
 - Accept symbol snapshot names together with `LOOKALIKE_UPDATE` patterns.
 - Remove the diff of an earlier failure once a snapshot passes, and show the expected image of passing snapshots in reports.

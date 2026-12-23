@@ -101,22 +101,28 @@ module Lookalike
     module Channel
       module_function
 
+      # Yields the position and expected color of each pixel that counts as different.
       def compare(expected, actual, max_delta:, allowed_pixels:)
         diff = 0
         maximum = 0
         box = nil
-        each_difference(expected, actual) do |x, y, a, b|
-          delta = a.zip(b).map { |left, right| (left - right).abs }.max
+        each_difference(expected, actual) do |x, y, left, right|
+          delta = [
+            ((left >> 24) - (right >> 24)).abs, (((left >> 16) & 255) - ((right >> 16) & 255)).abs,
+            (((left >> 8) & 255) - ((right >> 8) & 255)).abs, ((left & 255) - (right & 255)).abs
+          ].max
           next unless delta > max_delta
 
           diff += 1
-          maximum = [maximum, delta].max
-          box = expand_box(box, x, y)
+          maximum = delta if delta > maximum
+          box = Metrics.expand_box(box, x, y)
+          yield x, y, left, false if block_given?
         end
         [diff <= allowed_pixels, diff, maximum, box]
       end
 
       # Equal pixels never count as different in any mode, so they are skipped.
+      # Colors are 0xRRGGBBAA integers.
       def each_difference(expected, actual)
         row_bytes = expected.width * 4
         expected_bytes = expected.bytes
@@ -126,126 +132,140 @@ module Lookalike
           actual_row = actual_bytes.byteslice(y * row_bytes, row_bytes)
           next if expected_row == actual_row
 
-          actual_pixels = actual_row.unpack("L*")
-          expected_row.unpack("L*").each_with_index do |pixel, x|
-            next if pixel == actual_pixels[x]
-
-            yield x, y, expected_row.byteslice(x * 4, 4).bytes, actual_row.byteslice(x * 4, 4).bytes
+          actual_pixels = actual_row.unpack("N*")
+          expected_row.unpack("N*").each_with_index do |left, x|
+            right = actual_pixels[x]
+            yield x, y, left, right unless left == right
           end
         end
       end
-
-      def expand_box(box, x, y)
-        return [x, y, 1, 1] unless box
-
-        x0 = [box[0], x].min
-        y0 = [box[1], y].min
-        x1 = [box[0] + box[2] - 1, x].max
-        y1 = [box[1] + box[3] - 1, y].max
-        [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
-      end
-      private_class_method :expand_box
     end
 
     module YIQ
+      UNITS = Array.new(256) { |channel| channel / 255.0 }.freeze
+      private_constant :UNITS
+
       module_function
 
+      # Yields like Channel.compare, with true for a pixel ignored as antialiasing.
       def compare(expected, actual, threshold:, allowed_pixels:, ignore_antialiasing: false)
         diff = 0
         maximum = 0
         box = nil
+        edges = Antialiasing::Detector.new(expected, actual) if ignore_antialiasing
         Channel.each_difference(expected, actual) do |x, y, left, right|
-          delta = distance(composite(left), composite(right))
-          maximum = [maximum, (delta * 255).round].max
+          delta = distance(left, right)
+          rounded = (delta * 255).round
+          maximum = rounded if rounded > maximum
           next unless delta > threshold
-          next if ignore_antialiasing && Antialiasing.detect?(expected, x, y, actual)
+
+          antialias = ignore_antialiasing && edges.antialiased?(x, y)
+          yield x, y, left, antialias if block_given?
+          next if antialias
 
           diff += 1
-          box = expand_box(box, x, y)
+          box = Metrics.expand_box(box, x, y)
         end
         [diff <= allowed_pixels, diff, maximum, box]
       end
 
       def distance(left, right)
-        yiq_left = [0.29889531 * left[0] + 0.58662247 * left[1] + 0.11448223 * left[2], 0.59597799 * left[0] - 0.27417610 * left[1] - 0.32180189 * left[2], 0.21147017 * left[0] - 0.52261711 * left[1] + 0.31114694 * left[2]]
-        yiq_right = [0.29889531 * right[0] + 0.58662247 * right[1] + 0.11448223 * right[2], 0.59597799 * right[0] - 0.27417610 * right[1] - 0.32180189 * right[2], 0.21147017 * right[0] - 0.52261711 * right[1] + 0.31114694 * right[2]]
-        Math.sqrt(0.5053 * (yiq_left[0] - yiq_right[0])**2 + 0.299 * (yiq_left[1] - yiq_right[1])**2 + 0.1957 * (yiq_left[2] - yiq_right[2])**2)
+        red_left, green_left, blue_left = composite(left)
+        red_right, green_right, blue_right = composite(right)
+        luma = (0.29889531 * red_left + 0.58662247 * green_left + 0.11448223 * blue_left) - (0.29889531 * red_right + 0.58662247 * green_right + 0.11448223 * blue_right)
+        in_phase = (0.59597799 * red_left - 0.27417610 * green_left - 0.32180189 * blue_left) - (0.59597799 * red_right - 0.27417610 * green_right - 0.32180189 * blue_right)
+        quadrature = (0.21147017 * red_left - 0.52261711 * green_left + 0.31114694 * blue_left) - (0.21147017 * red_right - 0.52261711 * green_right + 0.31114694 * blue_right)
+        Math.sqrt(0.5053 * (luma * luma) + 0.299 * (in_phase * in_phase) + 0.1957 * (quadrature * quadrature))
       end
-      private_class_method :distance
 
+      # Places the color on white and scales it to 0..1.
       def composite(pixel)
-        alpha = pixel[3] / 255.0
-        pixel.first(3).map { |channel| (channel * alpha + 255 * (1 - alpha)) / 255.0 }
-      end
-      private_class_method :composite
+        red = pixel >> 24
+        green = (pixel >> 16) & 255
+        blue = (pixel >> 8) & 255
+        return [UNITS[red], UNITS[green], UNITS[blue]] if pixel & 255 == 255
 
-      def expand_box(box, x, y)
-        return [x, y, 1, 1] unless box
-
-        x0 = [box[0], x].min
-        y0 = [box[1], y].min
-        x1 = [box[0] + box[2] - 1, x].max
-        y1 = [box[1] + box[3] - 1, y].max
-        [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
+        alpha = (pixel & 255) / 255.0
+        white = 255 * (1 - alpha)
+        [(red * alpha + white) / 255.0, (green * alpha + white) / 255.0, (blue * alpha + white) / 255.0]
       end
-      private_class_method :expand_box
+    end
+
+    module_function
+
+    def compare(expected, actual, mode:, max_delta:, threshold:, allowed_pixels:, ignore_antialiasing:, &block)
+      return Channel.compare(expected, actual, max_delta: max_delta, allowed_pixels: allowed_pixels, &block) if mode == :channel
+
+      YIQ.compare(expected, actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing, &block)
+    end
+
+    def expand_box(box, x, y)
+      return [x, y, 1, 1] unless box
+
+      x0 = [box[0], x].min
+      y0 = [box[1], y].min
+      x1 = [box[0] + box[2] - 1, x].max
+      y1 = [box[1] + box[3] - 1, y].max
+      [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
     end
   end
 
   module Antialiasing
-    module_function
+    # Keeps the brightness of each row it reads, because neighbors share pixels.
+    class Detector
+      def initialize(expected, actual)
+        luminances = Hash.new { |cache, pixel| cache[pixel] = luminance(pixel) }
+        @rows = [expected, actual].map do |image|
+          bytes = image.bytes
+          row_bytes = image.width * 4
+          Hash.new do |rows, y|
+            rows[y] = y.between?(0, image.height - 1) ? bytes.byteslice(y * row_bytes, row_bytes).unpack("N*").map { |pixel| luminances[pixel] } : []
+          end
+        end
+      end
 
-    def detect?(image, x, y, other)
-      intermediate_edge?(image, x, y) && edge?(other, x, y) ||
-        intermediate_edge?(other, x, y) && edge?(image, x, y)
-    end
+      def antialiased?(x, y)
+        expected, actual = @rows.map do |rows|
+          first = [x - 1, 0].max
+          low, high = (rows[y - 1][first..x + 1] || []).concat(rows[y][first..x + 1], rows[y + 1][first..x + 1] || []).minmax
+          center = rows[y][x]
+          [high - low > 0.1, center > low + 0.02 && center < high - 0.02]
+        end
+        expected[0] && actual[0] && (expected[1] || actual[1])
+      end
 
-    def edge?(image, x, y)
-      values = neighborhood(image, x, y)
-      values.max - values.min > 0.1
-    end
+      private
 
-    def intermediate_edge?(image, x, y)
-      values = neighborhood(image, x, y)
-      center = luminance(image[x, y])
-      values.max - values.min > 0.1 && center > values.min + 0.02 && center < values.max - 0.02
-    end
-
-    def neighborhood(image, x, y)
-      (-1..1).flat_map do |dy|
-        (-1..1).filter_map { |dx| pixel = image[x + dx, y + dy]; luminance(pixel) if pixel }
+      def luminance(pixel)
+        red, green, blue = Metrics::YIQ.composite(pixel)
+        0.29889531 * red + 0.58662247 * green + 0.11448223 * blue
       end
     end
 
-    def luminance(pixel)
-      alpha = pixel[3] / 255.0
-      rgb = pixel.first(3).map { |channel| (channel * alpha + 255 * (1 - alpha)) / 255.0 }
-      0.29889531 * rgb[0] + 0.58662247 * rgb[1] + 0.11448223 * rgb[2]
+    module_function
+
+    def detect?(image, x, y, other)
+      Detector.new(image, other).antialiased?(x, y)
     end
-    private_class_method :edge?, :intermediate_edge?, :neighborhood, :luminance
   end
 
   module DiffRenderer
     module_function
 
     def render(expected, actual, mode: :channel, threshold: 0.1, max_delta: 0, ignore_antialiasing: false)
+      measure(expected, actual, mode: mode, threshold: threshold, max_delta: max_delta, allowed_pixels: 0, ignore_antialiasing: ignore_antialiasing).first
+    end
+
+    # Returns the diff image followed by the values of Metrics.compare.
+    def measure(expected, actual, **options)
       thirds = Array.new(256) { |channel| channel / 3 }
-      dimmed = expected.bytes.unpack("N*").map! do |pixel|
+      pixels = expected.bytes.unpack("N*").map! do |pixel|
         (thirds[pixel >> 24] << 24) | (thirds[(pixel >> 16) & 255] << 16) | (thirds[(pixel >> 8) & 255] << 8) | 255
       end
-      result = ImageBuilder.from_rgba(expected.width, expected.height, dimmed.pack("N*"))
-      Metrics::Channel.each_difference(expected, actual) do |x, y, left, right|
-        different = if mode == :channel
-          left.zip(right).map { |a, b| (a - b).abs }.max > max_delta
-        else
-          Metrics::YIQ.send(:distance, Metrics::YIQ.send(:composite, left), Metrics::YIQ.send(:composite, right)) > threshold
-        end
-        next unless different
-
-        antialias = ignore_antialiasing && mode.to_sym == :perceptual && Antialiasing.detect?(expected, x, y, actual)
-        result[x, y] = antialias ? [255, 220, 0, 255] : [255, left[1] / 2, 0, 255]
+      metrics = Metrics.compare(expected, actual, **options) do |x, y, color, antialias|
+        pixels[y * expected.width + x] = antialias ? 0xffdc00ff : 0xff0000ff | (((color >> 16) & 255) / 2 << 16)
       end
-      result
+      [ImageBuilder.from_rgba(expected.width, expected.height, pixels.pack("N*")), *metrics]
     end
 
     class ImageBuilder < Tessel::Image; end
@@ -271,6 +291,7 @@ module Lookalike
     raise ArgumentError, "max delta must be between 0 and 255" unless max_delta.between?(0, 255)
     threshold = Float(threshold)
     raise ArgumentError, "threshold must be finite and non-negative" unless threshold.finite? && !threshold.negative?
+    options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
     expected = Input.normalize(expected)
     actual = Input.normalize(actual)
     unless expected.width == actual.width && expected.height == actual.height
@@ -284,12 +305,8 @@ module Lookalike
       overlap_height = [expected.height, actual.height].min
       shared_expected = expected.crop(0, 0, overlap_width, overlap_height)
       shared_actual = actual.crop(0, 0, overlap_width, overlap_height)
-      _matched, diff, maximum, box = if mode == :channel
-        Metrics::Channel.compare(shared_expected, shared_actual, max_delta: max_delta, allowed_pixels: allowed_pixels)
-      else
-        Metrics::YIQ.compare(shared_expected, shared_actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing)
-      end
-      diff_image = DiffRenderer.render(padded_expected, padded_actual, mode: mode, threshold: threshold, max_delta: max_delta, ignore_antialiasing: ignore_antialiasing)
+      _matched, diff, maximum, box = Metrics.compare(shared_expected, shared_actual, **options)
+      diff_image = DiffRenderer.measure(padded_expected, padded_actual, **options).first
       # The pixels outside the shared area form a strip at the right, at the bottom, or both.
       diff_image.fill_rect(overlap_width, 0, width - overlap_width, height, [255, 0, 0, 255])
       diff_image.fill_rect(0, overlap_height, width, height - overlap_height, [255, 0, 0, 255])
@@ -314,14 +331,8 @@ module Lookalike
     end
     return Result.new(expected: expected, actual: actual, diff_pixels: 0, max_delta: 0, bounding_box: nil, diff_image: nil, mode: mode, matched: true) if expected.bytes == actual.bytes
 
-    matched, diff, maximum, box = if mode == :channel
-      Metrics::Channel.compare(expected, actual, max_delta: max_delta, allowed_pixels: allowed_pixels)
-    elsif mode.to_sym == :perceptual
-      Metrics::YIQ.compare(expected, actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing)
-    else
-      Metrics::YIQ.compare(expected, actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing)
-    end
-    Result.new(expected: expected, actual: actual, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: DiffRenderer.render(expected, actual, mode: mode, threshold: threshold, max_delta: max_delta, ignore_antialiasing: ignore_antialiasing), mode: mode, matched: matched)
+    diff_image, matched, diff, maximum, box = DiffRenderer.measure(expected, actual, **options)
+    Result.new(expected: expected, actual: actual, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: matched)
   end
 
   def assert_snapshot(actual, name, **options)
