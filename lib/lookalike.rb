@@ -288,7 +288,7 @@ module Lookalike
     yield config
   end
 
-  def compare(expected, actual, mode: config.default_mode, max_delta: 0, allowed_pixels: config.max_diff_pixels, max_diff_pixels: nil, threshold: config.threshold, ignore_antialiasing: false)
+  def compare(expected, actual, mode: config.default_mode, max_delta: 0, allowed_pixels: config.max_diff_pixels, max_diff_pixels: nil, threshold: config.threshold, ignore_antialiasing: false, ignore_regions: [])
     mode = mode.to_sym
     raise ArgumentError, "unknown comparison mode: #{mode}" unless %i[channel perceptual].include?(mode)
     allowed_pixels = max_diff_pixels unless max_diff_pixels.nil?
@@ -300,7 +300,8 @@ module Lookalike
     raise ArgumentError, "threshold must be finite and non-negative" unless threshold.finite? && !threshold.negative?
     options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
     expected = Input.normalize(expected)
-    actual = Input.normalize(actual)
+    original = Input.normalize(actual)
+    actual = hide_regions(expected, original, ignore_regions)
     unless expected.width == actual.width && expected.height == actual.height
       width = [expected.width, actual.width].max
       height = [expected.height, actual.height].max
@@ -334,13 +335,26 @@ module Lookalike
           box = dimension_box
         end
       end
-      return Result.new(expected: expected, actual: actual, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: false)
+      return Result.new(expected: expected, actual: original, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: false)
     end
-    return Result.new(expected: expected, actual: actual, diff_pixels: 0, max_delta: 0, bounding_box: nil, diff_image: nil, mode: mode, matched: true) if expected.bytes == actual.bytes
+    return Result.new(expected: expected, actual: original, diff_pixels: 0, max_delta: 0, bounding_box: nil, diff_image: nil, mode: mode, matched: true) if expected.bytes == actual.bytes
 
     diff_image, matched, diff, maximum, box = DiffRenderer.measure(expected, actual, **options)
-    Result.new(expected: expected, actual: actual, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: matched)
+    Result.new(expected: expected, actual: original, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: matched)
   end
+
+  # Copies the expected pixels over the ignored regions, so nothing differs there.
+  def hide_regions(expected, actual, regions)
+    return actual if regions.empty?
+
+    regions.each_with_object(actual.dup) do |region, hidden|
+      x, y, width, height = region
+      raise ArgumentError, "ignored regions must be [x, y, width, height]" unless region.is_a?(Array) && region.length == 4 && region.all?(Integer) && width.positive? && height.positive?
+
+      hidden.blit(expected, x, y, sx: x, sy: y, w: width, h: height, blend: :copy)
+    end
+  end
+  private_class_method :hide_regions
 
   def assert_snapshot(actual, name, **options)
     actual = Input.normalize(actual)

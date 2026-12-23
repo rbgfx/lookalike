@@ -160,6 +160,26 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "ignores differences inside chosen regions" do
+    expected = Tessel::Image.new(6, 4, fill: "#ffffff")
+    actual = expected.dup.fill_rect(1, 1, 2, 2, "#000000")
+
+    result = Lookalike.compare(expected, actual, ignore_regions: [[1, 1, 2, 1], [-3, 2, 6, 9]])
+    expect([result.match?, result.diff_pixels]).to eq([true, 0])
+    expect(result.actual.bytes).to eq(actual.bytes)
+    partly = Lookalike.compare(expected, actual, ignore_regions: [[0, 0, 6, 2]])
+    expect([partly.match?, partly.bounding_box]).to eq([false, [1, 2, 2, 1]])
+    expect(Lookalike.compare(expected, Tessel::Image.new(6, 5, fill: "#ffffff"), ignore_regions: [[0, 0, 6, 5]]).diff_pixels).to eq(6)
+    [[[1, 1, 2]], [[0, 0, 0, 4]], [[0, 0, 1.5, 4]], [0, 0, 1, 4]].each do |regions|
+      expect { Lookalike.compare(expected, actual, ignore_regions: regions) }.to raise_error(ArgumentError, /regions/)
+    end
+
+    Dir.mktmpdir do |directory|
+      paths = { "a.png" => expected, "b.png" => actual }.map { |name, image| image.write(File.join(directory, name)) }
+      expect(run_cli("diff", *paths, "--exit-code", "--ignore-region", "1,1,2,1", "--ignore-region", "1,2,1,1")).to eq(["1 differing pixels\n", 1])
+    end
+  end
+
   it "names both sizes when an image changes size" do
     with_snapshots do |config|
       expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 2), "scene") }.to raise_error(Lookalike::Pending)

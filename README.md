@@ -19,6 +19,7 @@ Lookalike turns rendered images into visual regression tests. It compares Tessel
 
 - Channel and YIQ perceptual comparison modes.
 - Per-pixel deltas, allowed-pixel limits, bounding boxes, and diff images.
+- Regions to ignore for clocks, versions, and other changing content.
 - Optional antialiasing detection for cleaner UI and text snapshots.
 - RSpec, Minitest, and Test::Unit assertion helpers.
 - Snapshot approval flow for local development and CI.
@@ -90,6 +91,17 @@ lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit
 
 The other limits are `--max-delta`, `--max-diff-pixels`, and
 `--ignore-antialiasing`. They match the options of `Lookalike.compare`.
+
+Leave out parts that change on every run, such as a clock. Each region is
+`[x, y, width, height]` in pixels:
+
+~~~ruby
+assert_snapshot(render_scene, "home", ignore_regions: [[10, 10, 120, 24]])
+~~~
+
+~~~sh
+lookalike diff expected.png actual.png --ignore-region 10,10,120,24
+~~~
 
 ## Development
 
