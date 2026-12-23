@@ -295,6 +295,18 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "scales report images of different sizes by the same factor" do
+    Dir.mktmpdir do |directory|
+      { expected: [200, 100], actual: [50, 120] }.each { |kind, size| Tessel::Image.new(*size).write(File.join(directory, "page.#{kind}.png")) }
+      %w[expected actual].each { |kind| File.write(File.join(directory, "cut.#{kind}.png"), "") }
+      html = File.read(Lookalike::Report.new(directory).write)
+
+      expect(html).to match(/max-width:100%[^}]*}\.compare img/)
+      box, *images = html[%r{<div class='compare'[^>]*>.*?page.*?</div>}].scan(/style='width:([^']+)'/).flatten.last(3)
+      expect([box, *images]).to eq(["200px", "100.0%", "25.0%"])
+    end
+  end
+
   it "keeps the results of an output directory that was moved, as after a download from CI" do
     with_snapshots(update: "1") do |config|
       image = Tessel::Image.new(2, 1, fill: "#646464")

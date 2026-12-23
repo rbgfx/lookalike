@@ -548,8 +548,11 @@ module Lookalike
         name = base.delete_prefix("#{@output_dir}/")
         source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
         comparison = if File.file?(expected)
-          "<div class='compare'><img src='#{source.call(expected)}' alt='expected'>" \
-            "<img class='actual' src='#{source.call(actual)}' alt='actual'></div>" \
+          # The wider image fills the box and the other one keeps its share, so both shrink alike in a narrow window.
+          widths = [expected, actual].map { |file| [File.binread(file, 4, 16).to_s.unpack1("N").to_i, 1].max }
+          shares = widths.map { |width| "width:#{(width * 100.0 / widths.max).round(4)}%" }
+          "<div class='compare' style='width:#{widths.max}px'><img src='#{source.call(expected)}' alt='expected' style='#{shares[0]}'>" \
+            "<img class='actual' src='#{source.call(actual)}' alt='actual' style='#{shares[1]}'></div>" \
             "<input type='range' min='0' max='100' value='50' aria-label='actual image coverage'>"
         else
           "<p>no expected image yet</p><img src='#{source.call(actual)}' alt='actual'>"
@@ -559,7 +562,7 @@ module Lookalike
       end.join
       body = "<p>Every snapshot passed.</p>" if body.empty? && !results.empty?
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
-        "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
+        "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid;max-width:100%;align-items:start}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
         "#{body}<script>document.querySelectorAll('section').forEach(s=>{const range=s.querySelector('input');if(range)range.oninput=()=>s.querySelector('.actual').style.clipPath=`inset(0 ${100-range.value}% 0 0)`;});</script>")
       File.write(File.join(@output_dir, "results.json"), JSON.generate(results))
       path
