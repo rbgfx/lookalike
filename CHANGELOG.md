@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Speed up comparisons and diff images by checking only the pixels that differ.
+
 ## [0.1.2] - 2026-09-26
 
 - Count image size differences once and keep snapshot report files distinct.

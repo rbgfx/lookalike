@@ -102,7 +102,7 @@ module Lookalike
         diff = 0
         maximum = 0
         box = nil
-        each_pixel(expected, actual) do |x, y, a, b|
+        each_difference(expected, actual) do |x, y, a, b|
           delta = a.zip(b).map { |left, right| (left - right).abs }.max
           next unless delta > max_delta
 
@@ -113,16 +113,25 @@ module Lookalike
         [diff <= allowed_pixels, diff, maximum, box]
       end
 
-      def each_pixel(expected, actual)
+      # Equal pixels never count as different in any mode, so they are skipped.
+      def each_difference(expected, actual)
+        row_bytes = expected.width * 4
         expected_bytes = expected.bytes
         actual_bytes = actual.bytes
-        (0...expected.width).each do |x|
-          (0...expected.height).each do |y|
-            offset = (y * expected.width + x) * 4
-            yield x, y, expected_bytes.byteslice(offset, 4).bytes, actual_bytes.byteslice(offset, 4).bytes
+        expected.height.times do |y|
+          expected_row = expected_bytes.byteslice(y * row_bytes, row_bytes)
+          actual_row = actual_bytes.byteslice(y * row_bytes, row_bytes)
+          next if expected_row == actual_row
+
+          actual_pixels = actual_row.unpack("L*")
+          expected_row.unpack("L*").each_with_index do |pixel, x|
+            next if pixel == actual_pixels[x]
+
+            yield x, y, expected_row.byteslice(x * 4, 4).bytes, actual_row.byteslice(x * 4, 4).bytes
           end
         end
       end
+
       def expand_box(box, x, y)
         return [x, y, 1, 1] unless box
 
@@ -142,7 +151,7 @@ module Lookalike
         diff = 0
         maximum = 0
         box = nil
-        Channel.each_pixel(expected, actual) do |x, y, left, right|
+        Channel.each_difference(expected, actual) do |x, y, left, right|
           delta = distance(composite(left), composite(right))
           maximum = [maximum, (delta * 255).round].max
           next unless delta > threshold
@@ -217,25 +226,21 @@ module Lookalike
     module_function
 
     def render(expected, actual, mode: :channel, threshold: 0.1, max_delta: 0, ignore_antialiasing: false)
-      result = ImageBuilder.new(expected.width, expected.height)
-      (0...expected.height).each do |y|
-        (0...expected.width).each do |x|
-          left = expected[x, y]
-          right = actual[x, y]
-          different = if mode == :channel
-            left.zip(right).map { |a, b| (a - b).abs }.max > max_delta
-          else
-            Metrics::YIQ.send(:distance, Metrics::YIQ.send(:composite, left), Metrics::YIQ.send(:composite, right)) > threshold
-          end
-          antialias = different && ignore_antialiasing && mode.to_sym == :perceptual && Antialiasing.detect?(expected, x, y, actual)
-          result[x, y] = if antialias
-            [255, 220, 0, 255]
-          elsif different
-            [255, left[1] / 2, 0, 255]
-          else
-            [left[0] / 3, left[1] / 3, left[2] / 3, 255]
-          end
+      thirds = Array.new(256) { |channel| channel / 3 }
+      dimmed = expected.bytes.unpack("N*").map! do |pixel|
+        (thirds[pixel >> 24] << 24) | (thirds[(pixel >> 16) & 255] << 16) | (thirds[(pixel >> 8) & 255] << 8) | 255
+      end
+      result = ImageBuilder.from_rgba(expected.width, expected.height, dimmed.pack("N*"))
+      Metrics::Channel.each_difference(expected, actual) do |x, y, left, right|
+        different = if mode == :channel
+          left.zip(right).map { |a, b| (a - b).abs }.max > max_delta
+        else
+          Metrics::YIQ.send(:distance, Metrics::YIQ.send(:composite, left), Metrics::YIQ.send(:composite, right)) > threshold
         end
+        next unless different
+
+        antialias = ignore_antialiasing && mode.to_sym == :perceptual && Antialiasing.detect?(expected, x, y, actual)
+        result[x, y] = antialias ? [255, 220, 0, 255] : [255, left[1] / 2, 0, 255]
       end
       result
     end
@@ -282,25 +287,13 @@ module Lookalike
         Metrics::YIQ.compare(shared_expected, shared_actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing)
       end
       diff_image = DiffRenderer.render(padded_expected, padded_actual, mode: mode, threshold: threshold, max_delta: max_delta, ignore_antialiasing: ignore_antialiasing)
-      dimension_box = nil
-      dimension_diff = 0
-      (0...height).each do |y|
-        (0...width).each do |x|
-          next if x < expected.width && y < expected.height && x < actual.width && y < actual.height
-
-          dimension_diff += 1
-          diff_image[x, y] = [255, 0, 0, 255]
-          if dimension_box
-            x0 = [dimension_box[0], x].min
-            y0 = [dimension_box[1], y].min
-            x1 = [dimension_box[0] + dimension_box[2] - 1, x].max
-            y1 = [dimension_box[1] + dimension_box[3] - 1, y].max
-            dimension_box = [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
-          else
-            dimension_box = [x, y, 1, 1]
-          end
-        end
-      end
+      # The pixels outside the shared area form a strip at the right, at the bottom, or both.
+      diff_image.fill_rect(overlap_width, 0, width - overlap_width, height, [255, 0, 0, 255])
+      diff_image.fill_rect(0, overlap_height, width, height - overlap_height, [255, 0, 0, 255])
+      left = overlap_height < height ? 0 : overlap_width
+      top = overlap_width < width ? 0 : overlap_height
+      dimension_box = [left, top, width - left, height - top]
+      dimension_diff = width * height - overlap_width * overlap_height
       if dimension_diff.positive?
         diff += dimension_diff
         maximum = [maximum, 255].max
