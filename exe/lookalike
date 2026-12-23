@@ -5,7 +5,7 @@ require "optparse"
 require "lookalike"
 
 USAGE = <<~TEXT
-  usage: lookalike report [DIR]
+  usage: lookalike report [DIR] [--embed]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
                         [--ignore-region X,Y,W,H]... [--exit-code]
@@ -23,7 +23,9 @@ begin
   when "help", "-h", "--help" then puts USAGE
   when "--version" then puts Lookalike::VERSION
   when "report"
-    puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write
+    embed = false
+    OptionParser.new { |opts| opts.on("--embed") { embed = true } }.parse!(ARGV)
+    puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write(embed: embed)
   when "diff"
     options = { mode: :channel }
     output = nil

@@ -8,6 +8,7 @@
 - Remove the diff of an earlier failure once a snapshot passes, and show the expected image of passing snapshots in reports.
 - Say that a snapshot is missing in CI instead of reporting a mismatch with no diff.
 - Show the full name of nested snapshots in reports.
+- Add `lookalike report --embed` to write one HTML file that holds the images of every snapshot that did not pass.
 - Add `ignore_regions:` and `--ignore-region` to leave changing parts of an image out of a comparison.
 - Add `max_diff_ratio:` and `--max-diff-ratio` to allow a share of the pixels to differ, and `Result#diff_ratio`.
 - Name both image sizes when a snapshot changes size.

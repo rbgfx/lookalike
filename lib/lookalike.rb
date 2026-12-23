@@ -530,12 +530,15 @@ module Lookalike
       end
     end
 
-    def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")])
+    # With embed, the page holds its images and leaves out snapshots that passed.
+    def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")], embed: false)
       path = File.join(@output_dir, "index.html")
       FileUtils.mkdir_p(@output_dir)
       results = self.results
       results_by_image = self.results_by_image(results)
-      failed, others = entries.partition { |actual| results_by_image.dig(File.expand_path(actual), "status") == "failed" }
+      status = ->(actual) { results_by_image.dig(File.expand_path(actual), "status") }
+      entries = entries.reject { |actual| status.call(actual) == "passed" } if embed
+      failed, others = entries.partition { |actual| status.call(actual) == "failed" }
       body = (failed + others).map do |actual|
         result = results_by_image[File.expand_path(actual)]
         summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels")}</p>" if result
@@ -543,17 +546,18 @@ module Lookalike
         expected = "#{base}.expected.png"
         diff = "#{base}.diff.png"
         name = base.delete_prefix("#{@output_dir}/")
-        relative = ->(file) { ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
+        source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
         comparison = if File.file?(expected)
-          "<div class='compare'><img src='#{relative.call(expected)}' alt='expected'>" \
-            "<img class='actual' src='#{relative.call(actual)}' alt='actual'></div>" \
+          "<div class='compare'><img src='#{source.call(expected)}' alt='expected'>" \
+            "<img class='actual' src='#{source.call(actual)}' alt='actual'></div>" \
             "<input type='range' min='0' max='100' value='50' aria-label='actual image coverage'>"
         else
-          "<p>no expected image yet</p><img src='#{relative.call(actual)}' alt='actual'>"
+          "<p>no expected image yet</p><img src='#{source.call(actual)}' alt='actual'>"
         end
         "<section><h2>#{ERB::Util.html_escape(name)}</h2>#{summary}#{comparison}" \
-          "#{"<img src='#{relative.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
+          "#{"<img src='#{source.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
       end.join
+      body = "<p>Every snapshot passed.</p>" if body.empty? && !results.empty?
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
         "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
         "#{body}<script>document.querySelectorAll('section').forEach(s=>{const range=s.querySelector('input');if(range)range.oninput=()=>s.querySelector('.actual').style.clipPath=`inset(0 ${100-range.value}% 0 0)`;});</script>")

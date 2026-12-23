@@ -92,6 +92,24 @@ lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit
 The other limits are `--max-delta`, `--max-diff-pixels`, `--max-diff-ratio`, and
 `--ignore-antialiasing`. They match the options of `Lookalike.compare`.
 
+### Review failures from CI
+
+Run `lookalike report --embed` after the tests. It writes
+`tmp/lookalike/index.html` with all images inside the file and leaves out
+snapshots that passed, so you can store that one file and open it in a browser:
+
+~~~sh
+lookalike report tmp/lookalike --embed
+~~~
+
+To accept the new images, download the whole output directory instead and
+approve what did not pass:
+
+~~~sh
+lookalike report downloads/lookalike
+lookalike approve --all --output downloads/lookalike
+~~~
+
 ### Limits
 
 A comparison passes when no pixel differs by more than the threshold. Allow a

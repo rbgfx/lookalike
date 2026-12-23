@@ -324,6 +324,28 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "writes a report in one file with the snapshots that need a review" do
+    with_snapshots(update: "1") do |config|
+      image = Tessel::Image.new(2, 1, fill: "#ff0000")
+      %w[pages/good pages/bad].each { |name| Lookalike.assert_snapshot(image, name) }
+      ENV.delete("LOOKALIKE_UPDATE")
+      Lookalike.assert_snapshot(image, "pages/good")
+      changed = Tessel::Image.new(2, 1, fill: "#0000ff")
+      expect { Lookalike.assert_snapshot(changed, "pages/bad") }.to raise_error(Lookalike::Mismatch) { |error|
+        output, status = run_cli("report", "--embed", config.output_dir)
+        expect([output, status]).to eq(["#{config.output_dir}/index.html\n", 0])
+        html = File.read(output.chomp)
+        images = html.scan(/<img[^>]*src='data:image\/png;base64,([^']+)'/).map { |(data)| Tessel.decode(data.unpack1("m0")).bytes }
+        expect(images).to eq([image.bytes, changed.bytes, error.result.diff_image.bytes])
+        expect(html.scan("<img").length).to eq(3)
+        expect(html).not_to include("pages/good")
+      }
+
+      Lookalike.assert_snapshot(image, "pages/bad")
+      expect(File.read(Lookalike::Report.new(config.output_dir).write(embed: true))).to include("Every snapshot passed.")
+    end
+  end
+
   it "writes relative report paths for a directory with a trailing slash" do
     Dir.mktmpdir do |directory|
       Tessel::Image.new(1, 1).write(File.join(directory, "sample.actual.png"))
