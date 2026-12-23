@@ -8,12 +8,19 @@ USAGE = <<~TEXT
   usage: lookalike report [DIR]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
                         [--max-diff-pixels N] [--ignore-antialiasing] [--exit-code]
-         lookalike approve NAME|--all [--snapshots DIR] [--output DIR]
+         lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
 TEXT
+
+def usage_error
+  warn USAGE
+  exit 2
+end
 
 command = ARGV.shift
 begin
   case command
+  when "help", "-h", "--help" then puts USAGE
+  when "--version" then puts Lookalike::VERSION
   when "report"
     puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write
   when "diff"
@@ -29,7 +36,7 @@ begin
       opts.on("--ignore-antialiasing") { options[:ignore_antialiasing] = true }
       opts.on("--exit-code") { exit_code = true }
     end.parse!(ARGV)
-    abort USAGE unless ARGV.length == 2
+    usage_error unless ARGV.length == 2
     result = Lookalike.compare(*ARGV, **options)
     result.diff_image&.write(output) if output
     puts "#{result.diff_pixels} differing pixels"
@@ -41,14 +48,16 @@ begin
       opts.on("--snapshots DIR") { |directory| Lookalike.config.snapshot_dir = directory }
       opts.on("--output DIR") { |directory| Lookalike.config.output_dir = directory.chomp("/") }
     end.parse!(ARGV)
-    abort USAGE if !all && ARGV.empty?
+    usage_error if !all && ARGV.empty?
     store = Lookalike::Store.new
     names = if all
-      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].map do |file|
+      # A passing image may still differ within the limits, so approving it would let the snapshot drift.
+      passed = Lookalike::Report.new.results.filter_map { |result| File.expand_path(result["actual"]) if result["status"] == "passed" }
+      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].reject { |file| passed.include?(File.expand_path(file)) }.map do |file|
         file.delete_prefix("#{Lookalike.config.output_dir}/").delete_suffix(".actual.png")
       end
     else
-      ARGV.first(1)
+      ARGV
     end
     names.each do |entry|
       source = store.output_path(entry, "actual")
@@ -59,7 +68,7 @@ begin
       puts destination
     end
   else
-    abort USAGE
+    usage_error
   end
 rescue ArgumentError, SystemCallError, OptionParser::ParseError => e
   warn "lookalike: #{e.message}"

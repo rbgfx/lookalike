@@ -10,6 +10,9 @@
 - Show the full name of nested snapshots in reports.
 - Add comparison options and `--exit-code` to `lookalike diff`.
 - Add `--snapshots` and `--output` to `lookalike approve` for projects with their own directories.
+- Approve every name given to `lookalike approve`, not only the first.
+- Leave passing snapshots alone in `lookalike approve --all`, so they do not drift within the limits.
+- Exit with status 2 for command-line mistakes, so `--exit-code` uses 1 only for a difference, and add `--help` and `--version`.
 - Report command-line mistakes without a backtrace.
 - List failed snapshots first in reports, with their status and difference count.
 - Fix image links in reports for a directory with a trailing slash.

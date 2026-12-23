@@ -194,6 +194,29 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "approves every named snapshot, and with --all only those that did not pass" do
+    with_snapshots do |config|
+      image = Tessel::Image.new(1, 1, fill: "#646464")
+      %w[close far].each { |name| expect { Lookalike.assert_snapshot(image, name) }.to raise_error(Lookalike::Pending) }
+      Lookalike.assert_snapshot(Tessel::Image.new(1, 1, fill: "#656565"), "close")
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(1, 1, fill: "#ff0000"), "far") }.to raise_error(Lookalike::Mismatch)
+      directories = ["--snapshots", config.snapshot_dir, "--output", config.output_dir]
+      snapshot = ->(name) { Tessel.read(File.join(config.snapshot_dir, "#{name}.png"))[0, 0].first }
+
+      expect(run_cli("approve", "--all", *directories).last).to eq(0)
+      expect([snapshot.call("close"), snapshot.call("far")]).to eq([100, 255])
+      expect(run_cli("approve", "far", "close", *directories).last).to eq(0)
+      expect(snapshot.call("close")).to eq(101)
+    end
+  end
+
+  it "keeps usage mistakes apart from a difference in the exit status" do
+    expect(run_cli("diff", "only-one.png", "--exit-code").last).to eq(2)
+    expect(run_cli("unknown").last).to eq(2)
+    expect(run_cli("--help")).to match([start_with("usage:"), 0])
+    expect(run_cli("--version")).to eq(["#{Lookalike::VERSION}\n", 0])
+  end
+
   it "lists failures first in reports with their status and difference" do
     with_snapshots(update: "1") do |config|
       image = Tessel::Image.new(2, 1, fill: "#ff0000")

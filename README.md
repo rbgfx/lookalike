@@ -72,16 +72,16 @@ Missing snapshots are pending locally. Approve them with:
 
 ~~~sh
 LOOKALIKE_UPDATE=1 bundle exec rake
-lookalike approve NAME
+lookalike approve NAME...
 lookalike approve --all
 lookalike approve --all --snapshots spec/snapshots --output tmp/lookalike
 lookalike report tmp/lookalike
 ~~~
 
-Set <code>CI</code> to make missing snapshots fail.
+`approve --all` skips snapshots that passed. Set <code>CI</code> to make missing snapshots fail.
 
 Compare two files without a test suite. `--exit-code` makes the command exit
-with status 1 when the images do not match:
+with status 1 when the images do not match. Mistakes in the command exit with 2:
 
 ~~~sh
 lookalike diff expected.png actual.png -o diff.png

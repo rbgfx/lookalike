@@ -480,14 +480,18 @@ module Lookalike
       @output_dir = output_dir.to_s.chomp("/")
     end
 
-    def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")])
-      path = File.join(@output_dir, "index.html")
-      FileUtils.mkdir_p(@output_dir)
-      results = Dir[File.join(@output_dir, "results", "*.json")].filter_map do |file|
+    def results
+      Dir[File.join(@output_dir, "results", "*.json")].filter_map do |file|
         JSON.parse(File.read(file))
       rescue JSON::ParserError
         nil
       end
+    end
+
+    def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")])
+      path = File.join(@output_dir, "index.html")
+      FileUtils.mkdir_p(@output_dir)
+      results = self.results
       results_by_image = results.to_h { |result| [File.expand_path(result["actual"]), result] }
       failed, others = entries.partition { |actual| results_by_image.dig(File.expand_path(actual), "status") == "failed" }
       body = (failed + others).map do |actual|
