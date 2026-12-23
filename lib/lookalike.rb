@@ -265,6 +265,10 @@ module Lookalike
   end
 
   module DiffRenderer
+    # A third of each byte value, with the hyphen escaped for String#tr.
+    THIRDS = Array.new(256) { |channel| channel / 3 }.pack("C*").gsub("-", "\\-").freeze
+    private_constant :THIRDS
+
     module_function
 
     def render(expected, actual, mode: :channel, threshold: 0.1, max_delta: 0, ignore_antialiasing: false)
@@ -273,10 +277,7 @@ module Lookalike
 
     # Returns the diff image followed by the values of Metrics.compare.
     def measure(expected, actual, **options)
-      thirds = Array.new(256) { |channel| channel / 3 }
-      pixels = expected.bytes.unpack("N*").map! do |pixel|
-        (thirds[pixel >> 24] << 24) | (thirds[(pixel >> 16) & 255] << 16) | (thirds[(pixel >> 8) & 255] << 8) | 255
-      end
+      pixels = expected.bytes.tr("\0-\xFF".b, THIRDS).unpack("N*").map! { |pixel| pixel | 255 }
       metrics = Metrics.compare(expected, actual, **options) do |x, y, color, antialias|
         pixels[y * expected.width + x] = antialias ? 0xffdc00ff : 0xff0000ff | (((color >> 16) & 255) / 2 << 16)
       end
