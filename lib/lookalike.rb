@@ -428,7 +428,9 @@ module Lookalike
 
   module Assertions
     def assert_snapshot(actual, name, **options)
-      Lookalike.assert_snapshot(actual, name, **options)
+      result = Lookalike.assert_snapshot(actual, name, **options)
+      assert(true) if respond_to?(:assert)
+      result
     rescue Pending => e
       if respond_to?(:pend)
         pend(e.message)
@@ -464,7 +466,7 @@ module Lookalike
 
   class Report
     def initialize(output_dir = Lookalike.config.output_dir)
-      @output_dir = output_dir
+      @output_dir = output_dir.to_s.chomp("/")
     end
 
     def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")])

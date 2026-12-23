@@ -12,6 +12,8 @@
 - Add `--snapshots` and `--output` to `lookalike approve` for projects with their own directories.
 - Report command-line mistakes without a backtrace.
 - List failed snapshots first in reports, with their status and difference count.
+- Fix image links in reports for a directory with a trailing slash.
+- Count passing snapshots as assertions in Minitest and Test::Unit.
 
 ## [0.1.2] - 2026-09-26
 

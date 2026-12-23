@@ -207,6 +207,33 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "writes relative report paths for a directory with a trailing slash" do
+    Dir.mktmpdir do |directory|
+      Tessel::Image.new(1, 1).write(File.join(directory, "sample.actual.png"))
+      html = File.read(Lookalike::Report.new("#{directory}/").write)
+      expect(html).to include("src='sample.actual.png'")
+      expect(html).not_to include(directory)
+
+      snapshots = File.join(directory, "snapshots")
+      expect(run_cli("approve", "--all", "--snapshots", snapshots, "--output", "#{directory}/").last).to eq(0)
+      expect(Dir.children(snapshots)).to eq(["sample.png"])
+    end
+  end
+
+  it "counts a passing snapshot as an assertion of the test framework" do
+    test_case = Class.new do
+      include Lookalike::Assertions
+      attr_reader :assertions
+
+      def assert(value) = @assertions = @assertions.to_i + (value ? 1 : 0)
+    end.new
+
+    with_snapshots(update: "1") do
+      expect(test_case.assert_snapshot(Tessel::Image.new(1, 1), "scene").match?).to be(true)
+      expect(test_case.assertions).to eq(1)
+    end
+  end
+
   it "ignores only intermediate antialiasing pixels on a contrasting edge" do
     expected = Tessel::Image.new(3, 1, fill: "#ffffff")
     actual = expected.dup

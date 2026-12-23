@@ -39,7 +39,7 @@ begin
     OptionParser.new do |opts|
       opts.on("--all") { all = true }
       opts.on("--snapshots DIR") { |directory| Lookalike.config.snapshot_dir = directory }
-      opts.on("--output DIR") { |directory| Lookalike.config.output_dir = directory }
+      opts.on("--output DIR") { |directory| Lookalike.config.output_dir = directory.chomp("/") }
     end.parse!(ARGV)
     abort USAGE if !all && ARGV.empty?
     store = Lookalike::Store.new
