@@ -359,6 +359,7 @@ module Lookalike
     end
     result.diff_image&.write(diff_path)
     if update?(name)
+      expected_path = store.path(name, variant: variant, fallback: false)
       actual.write(expected_path)
       record_result(name, result, status: "updated", variant: variant, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
       return compare(actual, actual, **options)
@@ -383,7 +384,7 @@ module Lookalike
     return false unless value
     return true if value == "1" || value == "true"
 
-    value.split(",").any? { |pattern| File.fnmatch?(pattern, name) }
+    value.split(",").any? { |pattern| File.fnmatch?(pattern, name.to_s) }
   end
   private_class_method :update?
 
@@ -392,10 +393,11 @@ module Lookalike
       @config = config
     end
 
-    def path(name, variant: nil)
+    # A variant without a snapshot of its own falls back to the shared snapshot.
+    def path(name, variant: nil, fallback: true)
       relative = safe_name(name)
       candidate = variant ? File.join(@config.snapshot_dir, "#{relative}@#{safe_variant(variant)}.png") : nil
-      candidate && File.file?(candidate) ? candidate : File.join(@config.snapshot_dir, "#{relative}.png")
+      candidate && (!fallback || File.file?(candidate)) ? candidate : File.join(@config.snapshot_dir, "#{relative}.png")
     end
 
     def output_path(name, suffix, variant: nil)

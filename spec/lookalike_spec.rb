@@ -114,6 +114,26 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "updates the snapshot of a variant without replacing the shared snapshot" do
+    with_snapshots(update: "1") do |config|
+      red = Tessel::Image.new(1, 1, fill: "#ff0000")
+      blue = Tessel::Image.new(1, 1, fill: "#0000ff")
+      Lookalike.assert_snapshot(red, "scene")
+      Lookalike.assert_snapshot(blue, "scene", variant: :metal)
+
+      ENV.delete("LOOKALIKE_UPDATE")
+      expect(Lookalike.assert_snapshot(red, "scene").match?).to be(true)
+      expect(Lookalike.assert_snapshot(blue, "scene", variant: :metal).match?).to be(true)
+      expect(Dir.children(config.snapshot_dir)).to contain_exactly("scene.png", "scene@metal.png")
+    end
+  end
+
+  it "matches update patterns against symbol names" do
+    with_snapshots(update: "sce*") do
+      expect(Lookalike.assert_snapshot(Tessel::Image.new(1, 1), :scene).match?).to be(true)
+    end
+  end
+
   it "ignores only intermediate antialiasing pixels on a contrasting edge" do
     expected = Tessel::Image.new(3, 1, fill: "#ffffff")
     actual = expected.dup
@@ -136,6 +156,22 @@ RSpec.describe Lookalike do
       Tessel::Image.new(1, 1).write(path)
       html = File.read(Lookalike::Report.new(dir).write)
       expect(html).to include("nested/sample.actual.png", "nested/sample.expected.png", "type='range'", "clipPath")
+    end
+  end
+
+  def with_snapshots(update: nil, ci: nil)
+    Dir.mktmpdir do |directory|
+      previous = Lookalike.config
+      environment = ENV.to_h.slice("CI", "LOOKALIKE_UPDATE")
+      config = Lookalike::Config.new
+      config.snapshot_dir = File.join(directory, "snapshots")
+      config.output_dir = File.join(directory, "output")
+      Lookalike.instance_variable_set(:@config, config)
+      ENV.update("CI" => ci, "LOOKALIKE_UPDATE" => update)
+      yield config
+    ensure
+      Lookalike.instance_variable_set(:@config, previous)
+      ENV.update({ "CI" => nil, "LOOKALIKE_UPDATE" => nil }.merge(environment))
     end
   end
 end

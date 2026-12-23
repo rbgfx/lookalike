@@ -3,6 +3,8 @@
 ## [Unreleased]
 
 - Speed up comparisons and diff images by checking only the pixels that differ.
+- Write a separate snapshot when `LOOKALIKE_UPDATE` updates a variant, instead of replacing the shared snapshot.
+- Accept symbol snapshot names together with `LOOKALIKE_UPDATE` patterns.
 
 ## [0.1.2] - 2026-09-26
 
