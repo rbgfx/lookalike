@@ -134,6 +134,30 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "removes the diff of an earlier failure once the snapshot passes" do
+    with_snapshots do |config|
+      image = Tessel::Image.new(1, 1, fill: "#ff0000")
+      expect { Lookalike.assert_snapshot(image, "scene") }.to raise_error(Lookalike::Pending)
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(1, 1), "scene") }.to raise_error(Lookalike::Mismatch)
+      diff = File.join(config.output_dir, "scene.diff.png")
+      expect(File.file?(diff)).to be(true)
+
+      Lookalike.assert_snapshot(image, "scene")
+      expect(File.file?(diff)).to be(false)
+      expect(Tessel.read(File.join(config.output_dir, "scene.expected.png")).bytes).to eq(image.bytes)
+      expect(File.read(Lookalike::Report.new(config.output_dir).write)).not_to include("scene.diff.png")
+    end
+  end
+
+  it "says that a snapshot is missing in CI" do
+    with_snapshots(ci: "1") do
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(1, 1), "scene") }.to raise_error(Lookalike::Mismatch) { |error|
+        expect(error.message).to start_with("Snapshot missing: scene\n")
+        expect(error.diff_path).to be_nil
+      }
+    end
+  end
+
   it "ignores only intermediate antialiasing pixels on a contrasting edge" do
     expected = Tessel::Image.new(3, 1, fill: "#ffffff")
     actual = expected.dup

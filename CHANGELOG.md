@@ -5,6 +5,9 @@
 - Speed up comparisons and diff images by checking only the pixels that differ.
 - Write a separate snapshot when `LOOKALIKE_UPDATE` updates a variant, instead of replacing the shared snapshot.
 - Accept symbol snapshot names together with `LOOKALIKE_UPDATE` patterns.
+- Remove the diff of an earlier failure once a snapshot passes, and show the expected image of passing snapshots in reports.
+- Say that a snapshot is missing in CI instead of reporting a mismatch with no diff.
+- Show the full name of nested snapshots in reports.
 
 ## [0.1.2] - 2026-09-26
 

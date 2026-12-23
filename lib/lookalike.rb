@@ -13,16 +13,19 @@ module Lookalike
   class Mismatch < Error
     attr_reader :name, :result, :expected_path, :actual_path, :diff_path
 
-    def initialize(name, result:, expected_path: nil, actual_path: nil, diff_path: nil)
+    def initialize(name, result:, expected_path: nil, actual_path: nil, diff_path: nil, missing: false)
       @name = name
       @result = result
       @expected_path = expected_path
       @actual_path = actual_path
       @diff_path = diff_path
+      @missing = missing
       super(format_message)
     end
 
     def format_message
+      return "Snapshot missing: #{@name}\n  expected    : #{@expected_path}\n  actual      : #{@actual_path}" if @missing
+
       "Snapshot mismatch: #{@name}\n" \
         "  diff pixels : #{@result.diff_pixels}\n" \
         "  max delta   : #{@result.max_delta}\n" \
@@ -330,7 +333,9 @@ module Lookalike
     expected_path = store.path(name, variant: variant)
     actual_path = store.output_path(name, "actual", variant: variant)
     diff_path = store.output_path(name, "diff", variant: variant)
+    expected_copy = store.output_path(name, "expected", variant: variant)
     FileUtils.mkdir_p(File.dirname(actual_path))
+    FileUtils.rm_f([expected_copy, diff_path])
     actual.write(actual_path)
     unless File.file?(expected_path)
       if update?(name)
@@ -348,11 +353,12 @@ module Lookalike
       end
 
       result = compare(actual, Tessel::Image.new(actual.width, actual.height))
-      record_result(name, result, status: "failed", variant: variant, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
-      raise Mismatch.new(name, result: result, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
+      record_result(name, result, status: "failed", variant: variant, expected_path: expected_path, actual_path: actual_path)
+      raise Mismatch.new(name, result: result, expected_path: expected_path, actual_path: actual_path, missing: true)
     end
 
     result = compare(expected_path, actual, **options)
+    FileUtils.cp(expected_path, expected_copy)
     if result.match?
       record_result(name, result, status: "passed", variant: variant, expected_path: expected_path, actual_path: actual_path)
       return result
@@ -364,7 +370,6 @@ module Lookalike
       record_result(name, result, status: "updated", variant: variant, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
       return compare(actual, actual, **options)
     end
-    FileUtils.cp(expected_path, store.output_path(name, "expected", variant: variant))
     record_result(name, result, status: "failed", variant: variant, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
     raise Mismatch.new(name, result: result, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
   end
@@ -469,12 +474,13 @@ module Lookalike
         base = actual.delete_suffix(".actual.png")
         expected = "#{base}.expected.png"
         diff = "#{base}.diff.png"
+        name = base.delete_prefix("#{@output_dir}/")
         relative = ->(file) { ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
-        "<section><h2>#{ERB::Util.html_escape(File.basename(base))}</h2>" \
+        "<section><h2>#{ERB::Util.html_escape(name)}</h2>" \
           "<div class='compare'><img src='#{relative.call(expected)}' alt='expected'>" \
           "<img class='actual' src='#{relative.call(actual)}' alt='actual'></div>" \
           "<input type='range' min='0' max='100' value='50' aria-label='actual image coverage'>" \
-          "<img src='#{relative.call(diff)}' alt='difference'></section>"
+          "#{"<img src='#{relative.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
       end.join
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
         "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}.compare{position:relative;display:inline-block}.compare img{display:block;max-width:100%}.compare .actual{position:absolute;inset:0;clip-path:inset(0 50% 0 0)}</style>" \
