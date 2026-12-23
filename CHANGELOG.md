@@ -8,6 +8,7 @@
 - Remove the diff of an earlier failure once a snapshot passes, and show the expected image of passing snapshots in reports.
 - Say that a snapshot is missing in CI instead of reporting a mismatch with no diff.
 - Show the full name of nested snapshots in reports.
+- Name both image sizes when a snapshot changes size.
 - Add comparison options and `--exit-code` to `lookalike diff`.
 - Add `--snapshots` and `--output` to `lookalike approve` for projects with their own directories.
 - Approve every name given to `lookalike approve`, not only the first.

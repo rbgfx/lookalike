@@ -27,6 +27,7 @@ module Lookalike
       return "Snapshot missing: #{@name}\n  expected    : #{@expected_path}\n  actual      : #{@actual_path}" if @missing
 
       "Snapshot mismatch: #{@name}\n" \
+        "#{"  size        : #{@result.size_change}\n" if @result.size_change}" \
         "  diff pixels : #{@result.diff_pixels}\n" \
         "  max delta   : #{@result.max_delta}\n" \
         "  diff bbox   : #{@result.bounding_box.inspect}\n" \
@@ -53,6 +54,12 @@ module Lookalike
 
     def match?
       @matched
+    end
+
+    # Describes the sizes when they differ.
+    def size_change
+      sizes = [expected, actual].map { |image| "#{image.width}x#{image.height}" }
+      "expected #{sizes[0]}, actual #{sizes[1]}" unless sizes.uniq.one?
     end
 
     def to_h

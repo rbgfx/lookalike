@@ -160,6 +160,15 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "names both sizes when an image changes size" do
+    with_snapshots do |config|
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 2), "scene") }.to raise_error(Lookalike::Pending)
+      expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 4), "scene") }.to raise_error(Lookalike::Mismatch, /expected 3x2, actual 3x4/)
+      images = [File.join(config.snapshot_dir, "scene.png"), File.join(config.output_dir, "scene.actual.png")]
+      expect(run_cli("diff", *images).first).to eq("6 differing pixels (expected 3x2, actual 3x4)\n")
+    end
+  end
+
   it "compares two files from the command line with a chosen mode and exit status" do
     Dir.mktmpdir do |directory|
       expected = File.join(directory, "expected.png")

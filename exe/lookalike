@@ -39,7 +39,7 @@ begin
     usage_error unless ARGV.length == 2
     result = Lookalike.compare(*ARGV, **options)
     result.diff_image&.write(output) if output
-    puts "#{result.diff_pixels} differing pixels"
+    puts "#{result.diff_pixels} differing pixels#{" (#{result.size_change})" if result.size_change}"
     exit 1 if exit_code && !result.match?
   when "approve"
     all = false
