@@ -321,6 +321,29 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "compares the images of two folders in several processes with the same result" do
+    Dir.mktmpdir do |directory|
+      expected, actual = %w[expected actual].map { |name| File.join(directory, name).tap { |path| FileUtils.mkdir_p(path) } }
+      7.times do |index|
+        Tessel::Image.new(8, 4, fill: "#336699").write(File.join(expected, "#{index}.png")) unless index == 5
+        Tessel::Image.new(8, 4, fill: [0x33, 0x66, 0x99 + index / 2 * 20, 255]).write(File.join(actual, "#{index}.png")) unless index == 4
+      end
+      runs = [1, 3, 20].map do |jobs|
+        output = File.join(directory, "report-#{jobs}")
+        text, status = run_cli("diff", expected, actual, "-o", output, "--jobs", jobs.to_s, "--exit-code")
+        files = Dir.glob("**/*.{html,png}", base: output).sort.to_h { |name| [name, File.binread(File.join(output, name))] }
+        [text.sub(output, ""), status, files]
+      end
+      expect(runs[0][0].lines(chomp: true)).to eq(["changed  2.png  32 differing pixels", "changed  3.png  32 differing pixels", "missing  4.png",
+                                                   "new      5.png", "changed  6.png  32 differing pixels", "5 of 7 images differ", "/index.html"])
+      expect(runs[1..]).to all(eq(runs[0]))
+
+      File.write(File.join(actual, "3.png"), "broken")
+      expect(run_cli("diff", expected, actual, "--jobs", "3")).to eq(["lookalike: cannot compare 3.png: unknown image format\n", 2])
+      expect(run_cli("diff", expected, actual, "--jobs", "0")).to eq(["lookalike: jobs must be a positive integer\n", 2])
+    end
+  end
+
   it "rejects folders that it cannot compare" do
     Dir.mktmpdir do |directory|
       images, empty = %w[images empty].map { |name| File.join(directory, name).tap { |path| Dir.mkdir(path) } }

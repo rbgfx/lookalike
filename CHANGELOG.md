@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-- Compare the PNG files of two folders with `lookalike diff EXPECTED ACTUAL`. It lists changed, missing, and new images, `-o` writes a report, and `--exit-code` fails a CI job. Equal files are not decoded.
+- Compare the PNG files of two folders with `lookalike diff EXPECTED ACTUAL`. It lists changed, missing, and new images, `-o` writes a report, and `--exit-code` fails a CI job. Equal files are not decoded, and `--jobs` compares several images at a time in separate processes.
 
 ## [0.2.0] - 2026-12-24
 

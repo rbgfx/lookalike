@@ -8,11 +8,12 @@ USAGE = <<~TEXT
   usage: lookalike report [DIR] [--embed]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
-                        [--ignore-region X,Y,W,H]... [--exit-code]
+                        [--ignore-region X,Y,W,H]... [--jobs N] [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
 
   diff compares two images, and -o writes a diff image. With two folders, it compares
   their PNG files by name, and -o writes an HTML report to the folder PATH.
+  --jobs compares that many of them at a time.
 TEXT
 
 def usage_error
@@ -33,6 +34,7 @@ begin
     options = { mode: :channel }
     output = nil
     exit_code = false
+    jobs = 1
     OptionParser.new do |opts|
       opts.on("-o PATH") { |path| output = path }
       opts.on("--mode MODE") { |mode| options[:mode] = mode }
@@ -42,11 +44,12 @@ begin
       opts.on("--max-diff-ratio N", Float) { |value| options[:max_diff_ratio] = value }
       opts.on("--ignore-antialiasing") { options[:ignore_antialiasing] = true }
       opts.on("--ignore-region X,Y,W,H", Array) { |region| (options[:ignore_regions] ||= []) << region.map { |value| Integer(value) } }
+      opts.on("--jobs N", Integer) { |count| jobs = count }
       opts.on("--exit-code") { exit_code = true }
     end.parse!(ARGV)
     usage_error unless ARGV.length == 2
     if ARGV.any? { |path| File.directory?(path) }
-      entries = Lookalike::Folders.new(*ARGV).compare(output: output, **options)
+      entries = Lookalike::Folders.new(*ARGV).compare(output: output, jobs: jobs, **options)
       differing = entries.reject { |entry| entry.status == :same }
       differing.each do |entry|
         details = "  #{entry.diff_pixels} differing pixels#{" (#{entry.size_change})" if entry.size_change}" if entry.status == :changed

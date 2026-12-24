@@ -532,7 +532,10 @@ module Lookalike
     end
 
     # With output, writes a report there about each image that is not the same.
-    def compare(output: nil, **options)
+    # With jobs, that many processes share the images.
+    def compare(output: nil, jobs: 1, **options)
+      raise ArgumentError, "jobs must be a positive integer" unless jobs.is_a?(Integer) && jobs.positive?
+
       output = output.to_s.chomp("/") if output
       names = [@expected, @actual].flat_map { |folder| names_in(folder, output) }.uniq.sort
       raise ArgumentError, "no PNG files in #{@expected} or #{@actual}" if names.empty?
@@ -540,7 +543,7 @@ module Lookalike
       # Stands for every pair of equal files, and reports wrong options even when all files are equal.
       blank = Tessel::Image.new(1, 1)
       same = Lookalike.compare(blank, blank, **options)
-      entries = names.map do |name|
+      entries = share(names, jobs) do |name|
         status, result = compare_files(name, same.mode, options) || [:same, same]
         save(name, status, result, output) if output
         Entry.new(name, status, result.diff_pixels, result.size_change)
@@ -550,6 +553,41 @@ module Lookalike
     end
 
     private
+
+    # Yields each name and returns the entries in order.
+    def share(names, jobs)
+      jobs = [jobs, names.length].min
+      return names.map { |name| yield name } if jobs == 1 || !Process.respond_to?(:fork)
+
+      # Neighbors go to different processes, because changed images are often in one folder.
+      workers = names.group_by.with_index { |_, index| index % jobs }.values.map do |part|
+        reader, writer = IO.pipe(binmode: true)
+        pid = Process.fork do
+          reader.close
+          writer << Marshal.dump(part.map { |name| yield name })
+          writer.close
+          exit!(0)
+        ensure
+          exit!(1)
+        end
+        writer.close
+        [part, reader, Process.detach(pid)]
+      end
+      entries = workers.flat_map do |part, reader, process|
+        bytes = reader.read
+        # The images of a failed process are compared here, which also raises its error.
+        process.value.success? ? Marshal.load(bytes) : part.map { |name| yield name }
+      end
+      entries.sort_by(&:name)
+    ensure
+      # After an error, the other processes would go on writing to the report.
+      workers&.each do |_, reader, process|
+        reader.close
+        Process.kill(:KILL, process.pid) if process.alive?
+      rescue Errno::ESRCH
+        nil
+      end
+    end
 
     def names_in(folder, output)
       raise ArgumentError, "not a folder: #{folder}" unless File.directory?(folder)
