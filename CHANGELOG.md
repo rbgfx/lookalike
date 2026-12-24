@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-24
 
 - Speed up comparisons and diff images by checking only the pixels that differ, once.
 - Write a separate snapshot when `LOOKALIKE_UPDATE` updates a variant, instead of replacing the shared snapshot.
