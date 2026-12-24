@@ -10,6 +10,9 @@ USAGE = <<~TEXT
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
                         [--ignore-region X,Y,W,H]... [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
+
+  diff compares two images, and -o writes a diff image. With two folders, it compares
+  their PNG files by name, and -o writes an HTML report to the folder PATH.
 TEXT
 
 def usage_error
@@ -42,6 +45,17 @@ begin
       opts.on("--exit-code") { exit_code = true }
     end.parse!(ARGV)
     usage_error unless ARGV.length == 2
+    if ARGV.any? { |path| File.directory?(path) }
+      entries = Lookalike::Folders.new(*ARGV).compare(output: output, **options)
+      differing = entries.reject { |entry| entry.status == :same }
+      differing.each do |entry|
+        details = "  #{entry.diff_pixels} differing pixels#{" (#{entry.size_change})" if entry.size_change}" if entry.status == :changed
+        puts "#{entry.status.to_s.ljust(7)}  #{entry.name}.png#{details}"
+      end
+      puts "#{differing.length} of #{entries.length} images differ"
+      puts File.join(output, "index.html") if output
+      exit exit_code && differing.any? ? 1 : 0
+    end
     result = Lookalike.compare(*ARGV, **options)
     result.diff_image&.write(output) if output
     puts "#{result.diff_pixels} differing pixels#{" (#{result.size_change})" if result.size_change}"

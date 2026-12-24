@@ -23,6 +23,7 @@ Lookalike turns rendered images into visual regression tests. It compares Tessel
 - Optional antialiasing detection for cleaner UI and text snapshots.
 - RSpec, Minitest, and Test::Unit assertion helpers.
 - Snapshot approval flow for local development and CI.
+- Comparison of two folders of images from the command line, with an exit status for CI.
 - HTML reports that list failures first, with an expected/actual overlay slider.
 
 ## Installation
@@ -129,6 +130,27 @@ with status 1 when the images do not match. Mistakes in the command exit with 2:
 ~~~sh
 lookalike diff expected.png actual.png -o diff.png
 lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit-code
+~~~
+
+Give two folders to compare their PNG files by name, such as the screenshots of a
+browser test before and after a change. `-o` names a folder for the HTML report:
+
+~~~sh
+lookalike diff screens/expected screens/actual --max-diff-ratio 0.001 -o tmp/screens --exit-code
+~~~
+
+~~~text
+changed  home/header.png  1284 differing pixels
+missing  login.png
+new      signup.png
+3 of 48 images differ
+tmp/screens/index.html
+~~~
+
+A missing or new image counts as a difference. Accept the changed and new images:
+
+~~~sh
+lookalike approve --all --output tmp/screens --snapshots screens/expected
 ~~~
 
 The other limits are `--max-delta`, `--max-diff-pixels`, `--max-diff-ratio`, and

@@ -435,13 +435,8 @@ module Lookalike
     raise Mismatch.new(name, result: result, expected_path: expected_path, actual_path: actual_path, diff_path: diff_path)
   end
 
-  def record_result(name, result, status:, variant: nil, expected_path:, actual_path:, diff_path: nil)
-    relative = Digest::SHA256.hexdigest(JSON.generate([Store.new(config).send(:safe_name, name), variant&.to_s]))
-    directory = File.join(config.output_dir, "results")
-    FileUtils.mkdir_p(directory)
-    payload = result.to_h.merge("name" => name.to_s, "variant" => variant&.to_s, "status" => status,
-                               "expected" => expected_path, "actual" => actual_path, "diff" => diff_path)
-    File.write(File.join(directory, "#{relative}.json"), JSON.generate(payload))
+  def record_result(name, result, **details)
+    Report.new.record(name, result, **details)
   end
   private_class_method :record_result
 
@@ -525,9 +520,105 @@ module Lookalike
     end
   end
 
+  # Compares the PNG files of two folders by their relative paths.
+  class Folders
+    # The status is :same, :changed, :missing from the actual folder, or :new in it.
+    # An entry keeps no pixels, so a run may hold any number of images.
+    Entry = Struct.new(:name, :status, :diff_pixels, :size_change)
+
+    def initialize(expected, actual)
+      @expected = expected.to_s.chomp("/")
+      @actual = actual.to_s.chomp("/")
+    end
+
+    # With output, writes a report there about each image that is not the same.
+    def compare(output: nil, **options)
+      output = output.to_s.chomp("/") if output
+      names = [@expected, @actual].flat_map { |folder| names_in(folder, output) }.uniq.sort
+      raise ArgumentError, "no PNG files in #{@expected} or #{@actual}" if names.empty?
+
+      # Stands for every pair of equal files, and reports wrong options even when all files are equal.
+      blank = Tessel::Image.new(1, 1)
+      same = Lookalike.compare(blank, blank, **options)
+      entries = names.map do |name|
+        status, result = compare_files(name, same.mode, options) || [:same, same]
+        save(name, status, result, output) if output
+        Entry.new(name, status, result.diff_pixels, result.size_change)
+      end
+      Report.new(output).write(entries.reject { |entry| entry.status == :same }.map { |entry| File.join(output, "#{entry.name}.actual.png") }) if output
+      entries
+    end
+
+    private
+
+    def names_in(folder, output)
+      raise ArgumentError, "not a folder: #{folder}" unless File.directory?(folder)
+
+      # The images of an earlier report do not count when the report is inside a compared folder.
+      report = "#{File.expand_path(output)}/" if output
+      raise ArgumentError, "the output must not be a folder that holds #{folder}" if report && "#{File.expand_path(folder)}/".start_with?(report)
+
+      files = Dir.glob("**/*.png", base: folder).reject { |file| report && File.expand_path(file, folder).start_with?(report) }
+      files.map { |file| file.delete_suffix(".png") }
+    end
+
+    # Returns nil for equal files, which most images of a run are. They need no decoding.
+    def compare_files(name, mode, options)
+      expected, actual = paths(name)
+      return [:missing, unmatched(expected, mode)] unless File.file?(actual)
+      return [:new, unmatched(actual, mode)] unless File.file?(expected)
+      return if File.size(expected) == File.size(actual) && File.binread(expected) == File.binread(actual)
+
+      result = Lookalike.compare(expected, actual, **options)
+      [result.match? ? :same : :changed, result]
+    rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
+      raise ArgumentError, "cannot compare #{name}.png: #{e.message}"
+    end
+
+    def paths(name)
+      [@expected, @actual].map { |folder| File.join(folder, "#{name}.png") }
+    end
+
+    # An image without a counterpart differs in every pixel.
+    def unmatched(path, mode)
+      image = Tessel.read(path)
+      Result.new(expected: image, actual: image, diff_pixels: image.width * image.height, max_delta: 255,
+                 bounding_box: [0, 0, image.width, image.height], diff_image: nil, mode: mode, matched: false)
+    end
+
+    # Uses the file names of failed snapshots, so that "lookalike approve" accepts the new images.
+    def save(name, status, result, output)
+      expected, actual = paths(name)
+      expected_copy, actual_copy, diff = %w[expected actual diff].map { |kind| File.join(output, "#{name}.#{kind}.png") }
+      FileUtils.mkdir_p(File.dirname(diff))
+      FileUtils.rm_f([expected_copy, actual_copy, diff])
+      unless status == :same
+        FileUtils.cp(expected, expected_copy) unless status == :new
+        FileUtils.cp(actual, actual_copy) unless status == :missing
+      end
+      result.diff_image.write(diff) if status == :changed
+      Report.new(output).record(name, result, status: status == :same ? "passed" : "failed", expected_path: expected, actual_path: actual,
+                                              diff_path: (diff if status == :changed))
+    end
+  end
+
   class Report
     def initialize(output_dir = Lookalike.config.output_dir)
       @output_dir = output_dir.to_s.chomp("/")
+    end
+
+    def record(name, result, status:, variant: nil, expected_path:, actual_path:, diff_path: nil)
+      relative = Digest::SHA256.hexdigest(JSON.generate([Store.new.send(:safe_name, name), variant&.to_s]))
+      path = File.join(@output_dir, "results", "#{relative}.json")
+      FileUtils.mkdir_p(File.dirname(path))
+      payload = result.to_h.merge("name" => name.to_s, "variant" => variant&.to_s, "status" => status,
+                                 "expected" => expected_path, "actual" => actual_path, "diff" => diff_path)
+      File.write(path, JSON.generate(payload))
+    end
+
+    # The path of each actual image, also when only the expected image exists.
+    def entries
+      Dir[File.join(@output_dir, "**", "*.{actual,expected}.png")].map { |path| path.sub(/\.expected\.png\z/, ".actual.png") }.uniq.sort
     end
 
     def results
@@ -548,7 +639,7 @@ module Lookalike
     end
 
     # With embed, the page holds its images and leaves out snapshots that passed.
-    def write(entries = Dir[File.join(@output_dir, "**", "*.actual.png")], embed: false)
+    def write(entries = self.entries, embed: false)
       path = File.join(@output_dir, "index.html")
       FileUtils.mkdir_p(@output_dir)
       results = self.results
@@ -564,7 +655,9 @@ module Lookalike
         diff = "#{base}.diff.png"
         name = base.delete_prefix("#{@output_dir}/")
         source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
-        comparison = if File.file?(expected)
+        comparison = if !File.file?(actual)
+          "<p>no actual image</p><img src='#{source.call(expected)}' alt='expected'>"
+        elsif File.file?(expected)
           # The wider image fills the box and the other one keeps its share, so both shrink alike in a narrow window.
           widths = [expected, actual].map { |file| [File.binread(file, 4, 16).to_s.unpack1("N").to_i, 1].max }
           shares = widths.map { |width| "width:#{(width * 100.0 / widths.max).round(4)}%" }

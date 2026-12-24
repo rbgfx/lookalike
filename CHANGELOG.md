@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Compare the PNG files of two folders with `lookalike diff EXPECTED ACTUAL`. It lists changed, missing, and new images, `-o` writes a report, and `--exit-code` fails a CI job. Equal files are not decoded.
+
 ## [0.2.0] - 2026-12-24
 
 - Speed up comparisons and diff images by checking only the pixels that differ, once.

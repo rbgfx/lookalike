@@ -283,6 +283,61 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "compares two folders from the command line and accepts the new images" do
+    Dir.mktmpdir do |directory|
+      expected, actual, output = %w[expected actual actual/report].map { |name| File.join(directory, name) }
+      image = ->(folder, name, color, width: 8) do
+        path = File.join(folder, name)
+        FileUtils.mkdir_p(File.dirname(path))
+        Tessel::Image.new(width, 4, fill: color).write(path)
+      end
+      image.call(expected, "same.png", "#336699")
+      image.call(actual, "same.png", "#336699")
+      image.call(expected, "home/header.png", "#336699")
+      image.call(actual, "home/header.png", "#996633")
+      image.call(expected, "wide.png", "#336699")
+      image.call(actual, "wide.png", "#336699", width: 9)
+      image.call(expected, "near.png", "#336699")
+      image.call(actual, "near.png", "#336698")
+      image.call(expected, "old.png", "#336699")
+      image.call(actual, "added.png", "#336699")
+      compare = ["diff", expected, actual, "--max-delta", "1", "-o", output, "--exit-code"]
+      lines = ["new      added.png", "changed  home/header.png  32 differing pixels", "missing  old.png",
+               "changed  wide.png  4 differing pixels (expected 8x4, actual 9x4)", "4 of 6 images differ", "#{output}/index.html"]
+
+      2.times do
+        text, status = run_cli(*compare)
+        expect([text.lines(chomp: true), status]).to eq([lines, 1])
+      end
+      report = File.read(File.join(output, "index.html"))
+      expect(report.scan(/<h2>(.*?)<\/h2>/).flatten).to eq(%w[added home/header old wide])
+      expect(report).to include("no actual image", "no expected image yet", "home/header.diff.png")
+      expect(report.scan(/src='(.*?)'/).flatten).to all(satisfy { |source| File.file?(File.join(output, source)) })
+
+      run_cli("approve", "--all", "--output", output, "--snapshots", expected)
+      File.delete(File.join(expected, "old.png"))
+      expect(run_cli(*compare).first.lines(chomp: true)).to eq(["0 of 5 images differ", "#{output}/index.html"])
+      expect(File.read(File.join(output, "index.html"))).to include("Every snapshot passed.")
+    end
+  end
+
+  it "rejects folders that it cannot compare" do
+    Dir.mktmpdir do |directory|
+      images, empty = %w[images empty].map { |name| File.join(directory, name).tap { |path| Dir.mkdir(path) } }
+      Tessel::Image.new(2, 2).write(File.join(images, "a.png"))
+
+      { [empty, empty] => /no PNG files/, [images, File.join(images, "a.png")] => /not a folder/, [images, images, "--threshold", "-1"] => /threshold/,
+        [images, images, "-o", directory] => /output must not be/ }.each do |arguments, message|
+        output, status = run_cli("diff", *arguments)
+        expect(output).to match(message)
+        expect(status).to eq(2)
+      end
+      Dir.mkdir(File.join(directory, "broken"))
+      File.write(File.join(directory, "broken", "a.png"), "not an image")
+      expect(run_cli("diff", images, File.join(directory, "broken")).first).to include("cannot compare a.png")
+    end
+  end
+
   it "approves snapshots in chosen directories from the command line" do
     Dir.mktmpdir do |directory|
       snapshots = File.join(directory, "spec", "snapshots")
