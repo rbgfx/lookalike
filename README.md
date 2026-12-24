@@ -136,21 +136,32 @@ The other limits are `--max-delta`, `--max-diff-pixels`, `--max-diff-ratio`, and
 
 ### Review failures from CI
 
-Run `lookalike report --embed` after the tests. It writes
-`tmp/lookalike/index.html` with all images inside the file and leaves out
-snapshots that passed, so you can store that one file and open it in a browser:
+Build the report after the tests and store it with the images. On GitHub Actions,
+`if: failure()` runs these steps only when a test failed:
 
-~~~sh
-lookalike report tmp/lookalike --embed
+~~~yaml
+      - run: bundle exec rake
+      - if: failure()
+        run: bundle exec lookalike report --embed
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: lookalike
+          path: tmp/lookalike
 ~~~
 
-To accept the new images, download the whole output directory instead and
-approve what did not pass:
+Download the artifact from the page of the run and open its `index.html`. `--embed`
+writes all images into that file and leaves out snapshots that passed, so you can
+also send or store the file alone.
+
+To accept the new images, approve what did not pass from the downloaded folder:
 
 ~~~sh
-lookalike report downloads/lookalike
+gh run download RUN_ID --name lookalike --dir downloads/lookalike
 lookalike approve --all --output downloads/lookalike
 ~~~
+
+Add `--snapshots spec/snapshots` when your snapshots are not in `test/snapshots`.
 
 ### Limits
 
