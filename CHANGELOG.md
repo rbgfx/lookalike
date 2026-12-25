@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Print where images differ with `lookalike diff`, as in `1284 differing pixels in 10,10,120,24`, and in the report. The region has the format of `--ignore-region`.
+
 ## [0.3.0] - 2026-12-25
 
 - Show the number of failed and passed snapshots at the top of a report, both sizes if the size changed, and which side of the slider is the actual image.

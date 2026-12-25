@@ -216,7 +216,7 @@ RSpec.describe Lookalike do
 
     Dir.mktmpdir do |directory|
       paths = { "a.png" => expected, "b.png" => actual }.map { |name, image| image.write(File.join(directory, name)) }
-      expect(run_cli("diff", *paths, "--exit-code", "--ignore-region", "1,1,2,1", "--ignore-region", "1,2,1,1")).to eq(["1 differing pixels\n", 1])
+      expect(run_cli("diff", *paths, "--exit-code", "--ignore-region", "1,1,2,1", "--ignore-region", "1,2,1,1")).to eq(["1 differing pixels in 2,2,1,1\n", 1])
     end
   end
 
@@ -261,7 +261,7 @@ RSpec.describe Lookalike do
       expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 2), "scene") }.to raise_error(Lookalike::Pending)
       expect { Lookalike.assert_snapshot(Tessel::Image.new(3, 4), "scene") }.to raise_error(Lookalike::Mismatch, /expected 3x2, actual 3x4/)
       images = [File.join(config.snapshot_dir, "scene.png"), File.join(config.output_dir, "scene.actual.png")]
-      expect(run_cli("diff", *images).first).to eq("6 differing pixels (expected 3x2, actual 3x4)\n")
+      expect(run_cli("diff", *images).first).to eq("6 differing pixels in 0,2,3,2 (expected 3x2, actual 3x4)\n")
     end
   end
 
@@ -272,8 +272,8 @@ RSpec.describe Lookalike do
       Tessel::Image.new(2, 1, fill: [100, 100, 100, 255]).write(expected)
       Tessel::Image.new(2, 1, fill: [102, 100, 100, 255]).write(actual)
 
-      expect(run_cli("diff", expected, actual)).to eq(["2 differing pixels\n", 0])
-      expect(run_cli("diff", expected, actual, "--exit-code")).to eq(["2 differing pixels\n", 1])
+      expect(run_cli("diff", expected, actual)).to eq(["2 differing pixels in 0,0,2,1\n", 0])
+      expect(run_cli("diff", expected, actual, "--exit-code")).to eq(["2 differing pixels in 0,0,2,1\n", 1])
       expect(run_cli("diff", expected, actual, "--exit-code", "--max-delta", "2")).to eq(["0 differing pixels\n", 0])
       expect(run_cli("diff", "--mode", "perceptual", "--exit-code", expected, actual)).to eq(["0 differing pixels\n", 0])
       expect(run_cli("diff", expected, actual, "--exit-code", "--max-diff-pixels", "2").last).to eq(0)
@@ -302,8 +302,8 @@ RSpec.describe Lookalike do
       image.call(expected, "old.png", "#336699")
       image.call(actual, "added.png", "#336699")
       compare = ["diff", expected, actual, "--max-delta", "1", "-o", output, "--exit-code"]
-      lines = ["new      added.png", "changed  home/header.png  32 differing pixels", "missing  old.png",
-               "changed  wide.png  4 differing pixels (expected 8x4, actual 9x4)", "4 of 6 images differ", "#{output}/index.html"]
+      lines = ["new      added.png", "changed  home/header.png  32 differing pixels in 0,0,8,4", "missing  old.png",
+               "changed  wide.png  4 differing pixels in 8,0,1,4 (expected 8x4, actual 9x4)", "4 of 6 images differ", "#{output}/index.html"]
 
       2.times do
         text, status = run_cli(*compare)
@@ -313,7 +313,7 @@ RSpec.describe Lookalike do
       expect(report.scan(/<h2>(.*?)<\/h2>/).flatten).to eq(%w[added home/header old wide])
       expect(report).to include("no actual image", "no expected image yet", "home/header.diff.png")
       expect(report).to match(/<h1>4 failed, \d passed<\/h1>/)
-      expect(report).to include("4 differing pixels (expected 8x4, actual 9x4)", "<label>actual <input type='range'")
+      expect(report).to include("4 differing pixels in 8,0,1,4 (expected 8x4, actual 9x4)", "<label>actual <input type='range'")
       expect(report.scan(/src='(.*?)'/).flatten).to all(satisfy { |source| File.file?(File.join(output, source)) })
 
       run_cli("approve", "--all", "--output", output, "--snapshots", expected)
@@ -336,8 +336,8 @@ RSpec.describe Lookalike do
         files = Dir.glob("**/*.{html,png}", base: output).sort.to_h { |name| [name, File.binread(File.join(output, name))] }
         [text.sub(output, ""), status, files]
       end
-      expect(runs[0][0].lines(chomp: true)).to eq(["changed  2.png  32 differing pixels", "changed  3.png  32 differing pixels", "missing  4.png",
-                                                   "new      5.png", "changed  6.png  32 differing pixels", "5 of 7 images differ", "/index.html"])
+      expect(runs[0][0].lines(chomp: true)).to eq(["changed  2.png  32 differing pixels in 0,0,8,4", "changed  3.png  32 differing pixels in 0,0,8,4", "missing  4.png",
+                                                   "new      5.png", "changed  6.png  32 differing pixels in 0,0,8,4", "5 of 7 images differ", "/index.html"])
       expect(runs[1..]).to all(eq(runs[0]))
 
       File.write(File.join(actual, "3.png"), "broken")
@@ -433,7 +433,7 @@ RSpec.describe Lookalike do
       expect { Lookalike.assert_snapshot(Tessel::Image.new(2, 1), "b/failing") }.to raise_error(Lookalike::Mismatch)
 
       html = File.read(Lookalike::Report.new(config.output_dir).write)
-      expect(html.scan(%r{<h2>(.*?)</h2><p>(.*?)</p>})).to eq([["b/failing", "failed, 2 differing pixels"], ["a/passing", "passed, 0 differing pixels"]])
+      expect(html.scan(%r{<h2>(.*?)</h2><p>(.*?)</p>})).to eq([["b/failing", "failed, 2 differing pixels in 0,0,2,1"], ["a/passing", "passed, 0 differing pixels"]])
     end
   end
 

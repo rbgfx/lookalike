@@ -156,7 +156,7 @@ lookalike diff screens/expected screens/actual --max-diff-ratio 0.001 -o tmp/scr
 ~~~
 
 ~~~text
-changed  home/header.png  1284 differing pixels
+changed  home/header.png  1284 differing pixels in 10,10,120,24
 missing  login.png
 new      signup.png
 3 of 48 images differ
@@ -234,6 +234,9 @@ assert_snapshot(badge, "badge/pass", ignore_regions: [[10, 10, 120, 24]])
 ~~~sh
 lookalike diff expected.png actual.png --ignore-region 10,10,120,24
 ~~~
+
+Without the option, `lookalike diff` prints the region that holds all differences
+in the same format, so you can copy it.
 
 ## Development
 

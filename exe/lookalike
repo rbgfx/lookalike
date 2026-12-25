@@ -23,6 +23,12 @@ def usage_error
   exit 2
 end
 
+# The region has the format of --ignore-region.
+def describe(difference)
+  region = " in #{difference.bounding_box.join(",")}" if difference.bounding_box
+  "#{difference.diff_pixels} differing pixels#{region}#{" (#{difference.size_change})" if difference.size_change}"
+end
+
 command = ARGV.shift
 begin
   case command
@@ -54,7 +60,7 @@ begin
       entries = Lookalike::Folders.new(*ARGV).compare(output: output, jobs: jobs, **options)
       differing = entries.reject { |entry| entry.status == :same }
       differing.each do |entry|
-        details = "  #{entry.diff_pixels} differing pixels#{" (#{entry.size_change})" if entry.size_change}" if entry.status == :changed
+        details = "  #{describe(entry)}" if entry.status == :changed
         puts "#{entry.status.to_s.ljust(7)}  #{entry.name}.png#{details}"
       end
       puts "#{differing.length} of #{entries.length} images differ"
@@ -63,7 +69,7 @@ begin
     end
     result = Lookalike.compare(*ARGV, **options)
     result.diff_image&.write(output) if output
-    puts "#{result.diff_pixels} differing pixels#{" (#{result.size_change})" if result.size_change}"
+    puts describe(result)
     exit 1 if exit_code && !result.match?
   when "unused"
     exit_code = false

@@ -524,7 +524,7 @@ module Lookalike
   class Folders
     # The status is :same, :changed, :missing from the actual folder, or :new in it.
     # An entry keeps no pixels, so a run may hold any number of images.
-    Entry = Struct.new(:name, :status, :diff_pixels, :size_change)
+    Entry = Struct.new(:name, :status, :diff_pixels, :size_change, :bounding_box)
 
     def initialize(expected, actual)
       @expected = expected.to_s.chomp("/")
@@ -546,7 +546,7 @@ module Lookalike
       entries = share(names, jobs) do |name|
         status, result = compare_files(name, same.mode, options) || [:same, same]
         save(name, status, result, output) if output
-        Entry.new(name, status, result.diff_pixels, result.size_change)
+        Entry.new(name, status, result.diff_pixels, result.size_change, result.bounding_box)
       end
       Report.new(output).write(entries.reject { |entry| entry.status == :same }.map { |entry| File.join(output, "#{entry.name}.actual.png") }) if output
       entries
@@ -704,7 +704,7 @@ module Lookalike
         name = base.delete_prefix("#{@output_dir}/")
         sizes = [expected, actual].map { |file| File.binread(file, 8, 16).to_s.unpack("N2").map(&:to_i) if File.file?(file) }
         resized = " (expected #{sizes[0].join("x")}, actual #{sizes[1].join("x")})" if sizes.all? && sizes.uniq.length > 1
-        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels#{resized}")}</p>" if result
+        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels#{" in #{result["bounding_box"].join(",")}" if result["bounding_box"]}#{resized}")}</p>" if result
         source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
         comparison = if !File.file?(actual)
           "<p>no actual image</p><img src='#{source.call(expected)}' alt='expected'>"
