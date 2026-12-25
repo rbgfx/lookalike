@@ -136,7 +136,7 @@ module Lookalike
       def compare(expected, actual, max_delta:, allowed_pixels:)
         diff = 0
         maximum = 0
-        box = nil
+        left_x = right_x = top = bottom = nil
         each_difference(expected, actual) do |x, y, left, right|
           delta = [
             ((left >> 24) - (right >> 24)).abs, (((left >> 16) & 255) - ((right >> 16) & 255)).abs,
@@ -146,10 +146,14 @@ module Lookalike
 
           diff += 1
           maximum = delta if delta > maximum
-          box = Metrics.expand_box(box, x, y)
+          # Rows come from top to bottom.
+          top ||= y
+          bottom = y
+          left_x = x if left_x.nil? || x < left_x
+          right_x = x if right_x.nil? || x > right_x
           yield x, y, left, false if block_given?
         end
-        [diff <= allowed_pixels, diff, maximum, box]
+        [diff <= allowed_pixels, diff, maximum, top && [left_x, top, right_x - left_x + 1, bottom - top + 1]]
       end
 
       # Equal pixels never count as different in any mode, so they are skipped.
@@ -182,12 +186,18 @@ module Lookalike
       def compare(expected, actual, threshold:, allowed_pixels:, ignore_antialiasing: false)
         diff = 0
         maximum = 0
-        box = nil
+        left_x = right_x = top = bottom = nil
+        last_left = last_right = delta = nil
         edges = Antialiasing::Detector.new(expected, actual) if ignore_antialiasing
         Channel.each_difference(expected, actual) do |x, y, left, right|
-          delta = distance(left, right)
-          rounded = (delta * 255).round
-          maximum = rounded if rounded > maximum
+          # Neighbors often change between the same two colors.
+          unless left == last_left && right == last_right
+            last_left = left
+            last_right = right
+            delta = distance(left, right)
+            rounded = (delta * 255).round
+            maximum = rounded if rounded > maximum
+          end
           next unless delta > threshold
 
           antialias = ignore_antialiasing && edges.antialiased?(x, y)
@@ -195,17 +205,26 @@ module Lookalike
           next if antialias
 
           diff += 1
-          box = Metrics.expand_box(box, x, y)
+          # Rows come from top to bottom.
+          top ||= y
+          bottom = y
+          left_x = x if left_x.nil? || x < left_x
+          right_x = x if right_x.nil? || x > right_x
         end
-        [diff <= allowed_pixels, diff, maximum, box]
+        [diff <= allowed_pixels, diff, maximum, top && [left_x, top, right_x - left_x + 1, bottom - top + 1]]
       end
 
       def distance(left, right)
-        red_left, green_left, blue_left = composite(left)
-        red_right, green_right, blue_right = composite(right)
-        luma = (0.29889531 * red_left + 0.58662247 * green_left + 0.11448223 * blue_left) - (0.29889531 * red_right + 0.58662247 * green_right + 0.11448223 * blue_right)
-        in_phase = (0.59597799 * red_left - 0.27417610 * green_left - 0.32180189 * blue_left) - (0.59597799 * red_right - 0.27417610 * green_right - 0.32180189 * blue_right)
-        quadrature = (0.21147017 * red_left - 0.52261711 * green_left + 0.31114694 * blue_left) - (0.21147017 * red_right - 0.52261711 * green_right + 0.31114694 * blue_right)
+        if left & right & 255 == 255
+          red = UNITS[left >> 24] - UNITS[right >> 24]
+          green = UNITS[(left >> 16) & 255] - UNITS[(right >> 16) & 255]
+          blue = UNITS[(left >> 8) & 255] - UNITS[(right >> 8) & 255]
+        else
+          red, green, blue = composite(left).zip(composite(right)).map { |first, second| first - second }
+        end
+        luma = 0.29889531 * red + 0.58662247 * green + 0.11448223 * blue
+        in_phase = 0.59597799 * red - 0.27417610 * green - 0.32180189 * blue
+        quadrature = 0.21147017 * red - 0.52261711 * green + 0.31114694 * blue
         Math.sqrt(0.5053 * (luma * luma) + 0.299 * (in_phase * in_phase) + 0.1957 * (quadrature * quadrature))
       end
 
@@ -229,16 +248,6 @@ module Lookalike
 
       YIQ.compare(expected, actual, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing, &block)
     end
-
-    def expand_box(box, x, y)
-      return [x, y, 1, 1] unless box
-
-      x0 = [box[0], x].min
-      y0 = [box[1], y].min
-      x1 = [box[0] + box[2] - 1, x].max
-      y1 = [box[1] + box[3] - 1, y].max
-      [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
-    end
   end
 
   module Antialiasing
@@ -256,13 +265,16 @@ module Lookalike
       end
 
       def antialiased?(x, y)
-        expected, actual = @rows.map do |rows|
-          first = [x - 1, 0].max
+        first = [x - 1, 0].max
+        between = false
+        @rows.each do |rows|
           low, high = (rows[y - 1][first..x + 1] || []).concat(rows[y][first..x + 1], rows[y + 1][first..x + 1] || []).minmax
+          return false unless high - low > 0.1
+
           center = rows[y][x]
-          [high - low > 0.1, center > low + 0.02 && center < high - 0.02]
+          between ||= center > low + 0.02 && center < high - 0.02
         end
-        expected[0] && actual[0] && (expected[1] || actual[1])
+        between
       end
 
       private
