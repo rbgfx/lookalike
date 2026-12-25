@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.5.0] - 2026-12-25
 
 - Name snapshots after their test when `match_snapshot` and `assert_snapshot` get no name.
 
