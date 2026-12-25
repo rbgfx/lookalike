@@ -122,6 +122,22 @@ Lookalike.configure do |config|
 end
 ~~~
 
+### Find snapshots without a test
+
+A renamed or deleted test leaves its snapshot behind. `lookalike unused` lists the
+snapshots that no test compared. Results stay in the output folder between runs, so
+delete it and run all tests first:
+
+~~~sh
+rm -r tmp/lookalike
+bundle exec rake
+lookalike unused --snapshots spec/snapshots
+~~~
+
+A test that is skipped also leaves its snapshot in the list, so look at the names
+before you delete files. `--exit-code` exits with status 1 when the list is not
+empty. A snapshot of another variant is not listed when a test compared its name.
+
 ### Compare files
 
 Compare two files without a test suite. `--exit-code` makes the command exit

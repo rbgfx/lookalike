@@ -10,10 +10,12 @@ USAGE = <<~TEXT
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
                         [--ignore-region X,Y,W,H]... [--jobs N] [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
+         lookalike unused [--snapshots DIR] [--output DIR] [--exit-code]
 
   diff compares two images, and -o writes a diff image. With two folders, it compares
   their PNG files by name, and -o writes an HTML report to the folder PATH.
   --jobs compares that many of them at a time.
+  unused lists the snapshots that no test has compared since the output folder was deleted.
 TEXT
 
 def usage_error
@@ -63,6 +65,18 @@ begin
     result.diff_image&.write(output) if output
     puts "#{result.diff_pixels} differing pixels#{" (#{result.size_change})" if result.size_change}"
     exit 1 if exit_code && !result.match?
+  when "unused"
+    exit_code = false
+    OptionParser.new do |opts|
+      opts.on("--snapshots DIR") { |directory| Lookalike.config.snapshot_dir = directory }
+      opts.on("--output DIR") { |directory| Lookalike.config.output_dir = directory }
+      opts.on("--exit-code") { exit_code = true }
+    end.parse!(ARGV)
+    usage_error unless ARGV.empty?
+    raise ArgumentError, "not a folder: #{Lookalike.config.snapshot_dir}" unless File.directory?(Lookalike.config.snapshot_dir)
+    unused = Lookalike::Report.new.unused
+    puts unused
+    exit 1 if exit_code && unused.any?
   when "approve"
     all = false
     OptionParser.new do |opts|

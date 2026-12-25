@@ -379,6 +379,28 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "lists the snapshots that no test compared" do
+    Dir.mktmpdir do |directory|
+      snapshots, output = %w[snapshots output].map { |name| File.join(directory, name) }
+      command = ["unused", "--snapshots", snapshots, "--output", output, "--exit-code"]
+      image = Tessel::Image.new(1, 1)
+      %w[badge/pass badge/pass@linux badge/old badge/old@linux].each do |name|
+        path = File.join(snapshots, "#{name}.png")
+        FileUtils.mkdir_p(File.dirname(path))
+        image.write(path)
+      end
+      expect(run_cli(*command)).to eq(["lookalike: no results in #{output}, run the tests first\n", 2])
+
+      result = Lookalike.compare(image, image)
+      report = Lookalike::Report.new(output)
+      report.record("badge/pass", result, status: "passed", variant: "macos", expected_path: "", actual_path: "")
+      expect(run_cli(*command)).to eq(["#{snapshots}/badge/old.png\n#{snapshots}/badge/old@linux.png\n", 1])
+
+      report.record("badge/old", result, status: "passed", expected_path: "", actual_path: "")
+      expect(run_cli(*command)).to eq(["", 0])
+    end
+  end
+
   it "approves every named snapshot, and with --all only those that did not pass" do
     with_snapshots do |config|
       image = Tessel::Image.new(1, 1, fill: "#646464")

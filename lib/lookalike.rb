@@ -667,6 +667,17 @@ module Lookalike
       end
     end
 
+    # The snapshots that no recorded test compared. A snapshot of another variant belongs to a test that ran.
+    def unused(snapshot_dir = Lookalike.config.snapshot_dir)
+      names = results.map { |result| result["name"] }.uniq
+      raise ArgumentError, "no results in #{@output_dir}, run the tests first" if names.empty?
+
+      Dir.glob("**/*.png", base: snapshot_dir).sort.filter_map do |file|
+        name = file.delete_suffix(".png")
+        File.join(snapshot_dir, file) unless names.include?(name) || names.include?(name.sub(/@[a-zA-Z0-9_-]+\z/, ""))
+      end
+    end
+
     # Maps the full path of each actual image in this directory to its result.
     # Results hold the paths of the machine that ran the tests, so they are not used here.
     def results_by_image(results = self.results)
