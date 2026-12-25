@@ -687,30 +687,34 @@ module Lookalike
       failed, others = entries.partition { |actual| status.call(actual) == "failed" }
       body = (failed + others).map do |actual|
         result = results_by_image[File.expand_path(actual)]
-        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels")}</p>" if result
         base = actual.delete_suffix(".actual.png")
         expected = "#{base}.expected.png"
         diff = "#{base}.diff.png"
         name = base.delete_prefix("#{@output_dir}/")
+        sizes = [expected, actual].map { |file| File.binread(file, 8, 16).to_s.unpack("N2").map(&:to_i) if File.file?(file) }
+        resized = " (expected #{sizes[0].join("x")}, actual #{sizes[1].join("x")})" if sizes.all? && sizes.uniq.length > 1
+        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels#{resized}")}</p>" if result
         source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
         comparison = if !File.file?(actual)
           "<p>no actual image</p><img src='#{source.call(expected)}' alt='expected'>"
         elsif File.file?(expected)
           # The wider image fills the box and the other one keeps its share, so both shrink alike in a narrow window.
-          widths = [expected, actual].map { |file| [File.binread(file, 4, 16).to_s.unpack1("N").to_i, 1].max }
+          widths = sizes.map { |size| [size[0].to_i, 1].max }
           shares = widths.map { |width| "width:#{(width * 100.0 / widths.max).round(4)}%" }
-          "<div class='compare' style='width:#{widths.max}px'><img src='#{source.call(expected)}' alt='expected' style='#{shares[0]}'>" \
-            "<img class='actual' src='#{source.call(actual)}' alt='actual' style='#{shares[1]}'></div>" \
-            "<input type='range' min='0' max='100' value='50' aria-label='actual image coverage'>"
+          "<label>actual <input type='range' min='0' max='100' value='50' aria-label='actual image coverage'> expected</label>" \
+            "<div class='compare' style='width:#{widths.max}px'><img src='#{source.call(expected)}' alt='expected' style='#{shares[0]}'>" \
+            "<img class='actual' src='#{source.call(actual)}' alt='actual' style='#{shares[1]}'></div>"
         else
           "<p>no expected image yet</p><img src='#{source.call(actual)}' alt='actual'>"
         end
         "<section><h2>#{ERB::Util.html_escape(name)}</h2>#{summary}#{comparison}" \
           "#{"<img src='#{source.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
       end.join
+      counts = results.map { |result| result["status"] }.tally.sort.map { |name, count| "#{count} #{name}" }.join(", ")
       body = "<p>Every snapshot passed.</p>" if body.empty? && !results.empty?
+      body = "<h1>#{ERB::Util.html_escape(counts)}</h1>#{body}" unless counts.empty?
       File.write(path, "<!doctype html><meta charset='utf-8'><title>Lookalike</title>" \
-        "<style>body{font:14px sans-serif;background:#171923;color:#eee}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid;max-width:100%;align-items:start}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
+        "<style>body{font:14px sans-serif;background:#171923;color:#eee}h1{font-size:1.2rem}label{display:block;margin-bottom:.5rem}label input{vertical-align:middle}section{margin:2rem 0}section img{max-width:100%}.compare{display:inline-grid;max-width:100%;align-items:start;margin-right:.5rem}.compare img{grid-area:1/1}.compare .actual{clip-path:inset(0 50% 0 0)}</style>" \
         "#{body}<script>document.querySelectorAll('section').forEach(s=>{const range=s.querySelector('input');if(range)range.oninput=()=>s.querySelector('.actual').style.clipPath=`inset(0 ${100-range.value}% 0 0)`;});</script>")
       File.write(File.join(@output_dir, "results.json"), JSON.generate(results))
       path

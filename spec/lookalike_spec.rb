@@ -312,6 +312,8 @@ RSpec.describe Lookalike do
       report = File.read(File.join(output, "index.html"))
       expect(report.scan(/<h2>(.*?)<\/h2>/).flatten).to eq(%w[added home/header old wide])
       expect(report).to include("no actual image", "no expected image yet", "home/header.diff.png")
+      expect(report).to match(/<h1>4 failed, \d passed<\/h1>/)
+      expect(report).to include("4 differing pixels (expected 8x4, actual 9x4)", "<label>actual <input type='range'")
       expect(report.scan(/src='(.*?)'/).flatten).to all(satisfy { |source| File.file?(File.join(output, source)) })
 
       run_cli("approve", "--all", "--output", output, "--snapshots", expected)
