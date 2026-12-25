@@ -531,6 +531,14 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "names a missing image in the command" do
+    Dir.mktmpdir do |directory|
+      paths = %w[a.png b.png].map { |name| File.join(directory, name) }
+
+      expect(run_cli("diff", *paths)).to eq(["lookalike: No such file or directory - #{paths[0]}\n", 2])
+    end
+  end
+
   def run_cli(*arguments)
     root = File.expand_path("..", __dir__)
     output, status = Open3.capture2e(RbConfig.ruby, "-I#{File.join(root, "lib")}", File.join(root, "exe", "lookalike"), *arguments)

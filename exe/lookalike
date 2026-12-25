@@ -93,6 +93,6 @@ begin
     usage_error
   end
 rescue ArgumentError, SystemCallError, OptionParser::ParseError => e
-  warn "lookalike: #{e.message}"
+  warn "lookalike: #{e.message.sub(/ @ \w+(?= - )/, "")}"
   exit 2
 end
