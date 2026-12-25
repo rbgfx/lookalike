@@ -495,8 +495,8 @@ module Lookalike
   end
 
   module Assertions
-    def assert_snapshot(actual, name, **options)
-      result = Lookalike.assert_snapshot(actual, name, **options)
+    def assert_snapshot(actual, name = nil, **options)
+      result = Lookalike.assert_snapshot(actual, name || default_snapshot_name, **options)
       assert(true) if respond_to?(:assert)
       result
     rescue Pending => e
@@ -510,10 +510,23 @@ module Lookalike
     rescue Mismatch => e
       respond_to?(:flunk) ? flunk(e.message) : raise
     end
+
+    private
+
+    # The description of an RSpec example, or the class and method of another test. More snapshots of one test are numbered.
+    def default_snapshot_name
+      example = ::RSpec.current_example if defined?(::RSpec::Core)
+      parts = example ? [example.full_description] : [self.class.name, respond_to?(:method_name) ? method_name : name]
+      base = parts.map { |part| part.to_s.gsub(/[^\p{Alnum}_]+/, "-").gsub(/\A-|-\z/, "") }.join("/")
+      raise ArgumentError, "the name of this test is too long for a file, so pass a snapshot name" if base.bytesize > 200
+
+      count = @unnamed_snapshots = (@unnamed_snapshots || 0) + 1
+      count == 1 ? base : "#{base}-#{count}"
+    end
   end
 
   module TestUnit
-    def assert_snapshot(actual, name, **options)
+    def assert_snapshot(actual, name = nil, **options)
       super
     rescue Pending => e
       pend(e.message)
@@ -523,7 +536,7 @@ module Lookalike
   end
 
   module Minitest
-    def assert_snapshot(actual, name, **options)
+    def assert_snapshot(actual, name = nil, **options)
       super
     rescue Pending => e
       skip(e.message)

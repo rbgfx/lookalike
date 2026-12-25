@@ -93,6 +93,19 @@ end
 
 Include `Lookalike::Assertions` yourself to use `assert_snapshot` anywhere else.
 
+### Snapshots without a name
+
+Leave out the name to use the one of the test. The examples above would then compare
+with `the-status-badge-is-green-after-a-passing-build.png` and `BadgeTest/test_pass.png`:
+
+~~~ruby
+expect(badge).to match_snapshot
+assert_snapshot(badge)
+~~~
+
+A second snapshot of the same test ends with `-2`. A test that you rename needs a new
+snapshot, and `lookalike unused` finds the old one.
+
 ### From the first run to an approved change
 
 1. The first run writes `test/snapshots/badge/pass.png` and marks the test as

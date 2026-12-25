@@ -200,6 +200,32 @@ RSpec.describe Lookalike do
     end
   end
 
+  {
+    "rspec" => ['RSpec.describe("The badge") { it("is green: 100%, \u7dd1") { 2.times { expect(IMAGE).to match_snapshot(max_delta: 1) } } }', "The-badge-is-green-100-\u7dd1"],
+    "minitest" => ['require "minitest/autorun"; module UI; class BadgeTest < Minitest::Test; def test_pass = 2.times { assert_snapshot(IMAGE) }; end; end', "UI-BadgeTest/test_pass"],
+    "test_unit" => ['class BadgeTest < Test::Unit::TestCase; def test_pass = 2.times { assert_snapshot(IMAGE) }; end', "BadgeTest/test_pass"]
+  }.each do |framework, (suite, name)|
+    it "names snapshots after the test in #{framework}" do
+      Dir.mktmpdir do |directory|
+        script = File.join(directory, "badge_spec.rb")
+        File.write(script, "require 'lookalike/#{framework}'\nIMAGE = Tessel::Image.new(2, 2, fill: '#ffffff')\n#{suite}\n")
+        command = framework == "rspec" ? ["-rrspec/autorun"] : []
+        output = Bundler.with_unbundled_env do
+          Open3.capture2e({ "CI" => nil, "LOOKALIKE_UPDATE" => "1" }, RbConfig.ruby, *$LOAD_PATH.map { |path| "-I#{path}" }, *command, script, chdir: directory).first
+        end
+
+        files = Dir.glob("**/*.png", base: File.join(directory, "test/snapshots")).map { |file| file.encode("UTF-8").unicode_normalize }
+        expect(files).to contain_exactly("#{name}.png", "#{name}-2.png"), output
+      end
+    end
+  end
+
+  it "asks for a snapshot name when the test has a very long one" do
+    test = Class.new { include Lookalike::Assertions }.new
+    allow(RSpec).to receive(:current_example).and_return(double(full_description: "long " * 60))
+    expect { test.assert_snapshot(Tessel::Image.new(1, 1)) }.to raise_error(ArgumentError, /pass a snapshot name/)
+  end
+
   it "ignores differences inside chosen regions" do
     expected = Tessel::Image.new(6, 4, fill: "#ffffff")
     actual = expected.dup.fill_rect(1, 1, 2, 2, "#000000")

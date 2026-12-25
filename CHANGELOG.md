@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Name snapshots after their test when `match_snapshot` and `assert_snapshot` get no name.
+
 ## [0.4.0] - 2026-12-25
 
 - Print where images differ with `lookalike diff`, as in `1284 differing pixels in 10,10,120,24`, and in the report. The region has the format of `--ignore-region`.
