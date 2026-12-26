@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.7.0] - 2026-12-26
 
 - Compare two folders with up to eight processors. The command used one without `--jobs`.
 - Compare folders with names such as `画面.png` where no locale is set, as in cron jobs and containers. The command stopped with an error.
