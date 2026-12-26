@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Compare objects with a `to_image` method, such as a chart of Inkplot or a pipeline of Retouch, as in `assert_snapshot(chart)`.
+- Write a missing snapshot with `CI=false` or an empty `CI`, which both failed the test as on a CI server.
 - Name the option in the message about a wrong `--ignore-region`.
 
 ## [0.7.0] - 2026-12-26

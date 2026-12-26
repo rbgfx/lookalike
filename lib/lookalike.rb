@@ -124,6 +124,8 @@ module Lookalike
       end
       return read(value) if value.respond_to?(:to_path) || value.is_a?(String)
 
+      return normalize(value.to_image) if value.respond_to?(:to_image)
+
       raise TypeError, "unsupported image input: #{value.class}"
     end
 
@@ -444,7 +446,7 @@ module Lookalike
         record_result(name, result, status: "updated", variant: variant, expected_path: expected_path, actual_path: actual_path)
         return result
       end
-      unless ENV.key?("CI")
+      if ["", "false"].include?(ENV["CI"].to_s)
         FileUtils.mkdir_p(File.dirname(expected_path))
         actual.write(expected_path)
         record_result(name, compare(actual, actual, **options), status: "pending", variant: variant, expected_path: expected_path, actual_path: actual_path)

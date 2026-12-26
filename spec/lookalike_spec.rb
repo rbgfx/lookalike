@@ -34,11 +34,24 @@ RSpec.describe Lookalike do
     expect(equal.map(&:last).tally).to eq([0, 0, 0, 255] => 1, [30, 20, 10, 255] => 8)
   end
 
+  it "writes a missing snapshot unless CI is set" do
+    outcomes = ["", "false", "true", "1"].map do |ci|
+      with_snapshots(ci:) { Lookalike.assert_snapshot(Tessel::Image.new(1, 1), "new") }
+    rescue Lookalike::Pending, Lookalike::Mismatch => e
+      e.class
+    end
+    expect(outcomes).to eq([Lookalike::Pending, Lookalike::Pending, Lookalike::Mismatch, Lookalike::Mismatch])
+  end
+
   it "accepts image-like objects" do
     image = Tessel::Image.new(1, 1, fill: "#123456")
     object = Struct.new(:width, :height, :to_rgba_bytes).new(1, 1, image.bytes)
 
     expect(Lookalike.compare(image, object, mode: :channel).match?).to be(true)
+
+    chart = Struct.new(:width, :height, :to_image).new(9, 9, image)
+    expect(Lookalike.compare(image, chart, mode: :channel).match?).to be(true)
+    expect { Lookalike.compare(image, 1) }.to raise_error(TypeError, "unsupported image input: Integer")
   end
 
   it "validates comparison options even for equal or differently sized images" do

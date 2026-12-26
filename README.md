@@ -93,6 +93,21 @@ end
 
 Include `Lookalike::Assertions` yourself to use `assert_snapshot` anywhere else.
 
+### Charts and framebuffers
+
+A snapshot can be any object with a `to_image` method that returns a Tessel image, so
+charts and edited images need no file in between:
+
+~~~ruby
+require "inkplot"
+
+chart = Inkplot.plot { |plot| plot.line([1, 3, 2]) }
+assert_snapshot(chart, "charts/sales")
+~~~
+
+Objects with `width`, `height`, and `to_rgba_bytes`, such as the framebuffers of RBGL, work
+too.
+
 ### Snapshots without a name
 
 Leave out the name to use the one of the test. The examples above would then compare
