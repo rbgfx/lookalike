@@ -328,7 +328,7 @@ module Lookalike
 
   def compare(expected, actual, mode: config.default_mode, max_delta: 0, allowed_pixels: config.max_diff_pixels, max_diff_pixels: nil, max_diff_ratio: config.max_diff_ratio, threshold: config.threshold, ignore_antialiasing: false, ignore_regions: [])
     mode = mode.to_sym
-    raise ArgumentError, "unknown comparison mode: #{mode}" unless %i[channel perceptual].include?(mode)
+    raise ArgumentError, "unknown comparison mode: #{mode}; use channel or perceptual" unless %i[channel perceptual].include?(mode)
     allowed_pixels = max_diff_pixels unless max_diff_pixels.nil?
     allowed_pixels = Integer(allowed_pixels)
     raise ArgumentError, "allowed pixels must not be negative" if allowed_pixels.negative?

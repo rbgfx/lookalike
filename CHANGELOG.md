@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Name the valid values when an option has an unknown one.
+
 ## [0.6.0] - 2026-12-26
 
 - `lookalike diff --json` prints the result of two images or two folders for other programs.
