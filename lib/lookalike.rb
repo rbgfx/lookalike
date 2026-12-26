@@ -306,11 +306,29 @@ module Lookalike
 
     # Returns the diff image followed by the values of Metrics.compare.
     def measure(expected, actual, **options)
-      pixels = expected.bytes.tr("\0-\xFF".b, THIRDS).unpack("N*").map! { |pixel| pixel | 255 }
+      row_bytes = expected.width * 4
+      bytes = darken(expected.bytes)
+      row = row_y = nil
+      # Rows come from top to bottom, and only those with a difference are read pixel by pixel.
+      write = -> { bytes[row_y * row_bytes, row_bytes] = row.pack("N*") if row }
       metrics = Metrics.compare(expected, actual, **options) do |x, y, color, antialias|
-        pixels[y * expected.width + x] = antialias ? 0xffdc00ff : 0xff0000ff | (((color >> 16) & 255) / 2 << 16)
+        unless y == row_y
+          write.call
+          row_y = y
+          row = bytes.byteslice(y * row_bytes, row_bytes).unpack("N*")
+        end
+        row[x] = antialias ? 0xffdc00ff : 0xff0000ff | (((color >> 16) & 255) / 2 << 16)
       end
-      [ImageBuilder.from_rgba(expected.width, expected.height, pixels.pack("N*")), *metrics]
+      write.call
+      [ImageBuilder.from_rgba(expected.width, expected.height, bytes), *metrics]
+    end
+
+    # An opaque image with a third of the brightness. One large Integer sets the alpha of all pixels at once.
+    # Marshal stores it as its bytes, and the type "l" lets it load nothing but an Integer.
+    def darken(bytes)
+      size = bytes.bytesize
+      thirds, opaque = [bytes.tr("\0-\xFF".b, THIRDS), "\0\0\0\xFF".b * (size / 4)].map { |part| Marshal.load("\x04\bl+\x04".b << [size / 2].pack("V") << part) }
+      Marshal.dump(thirds | opaque).byteslice(-size, size)
     end
 
     class ImageBuilder < Tessel::Image; end
