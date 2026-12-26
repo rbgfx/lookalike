@@ -122,7 +122,8 @@ module Lookalike
       if value.respond_to?(:width) && value.respond_to?(:height) && value.respond_to?(:to_rgba_bytes)
         return Tessel::Image.from_rgba(value.width, value.height, value.to_rgba_bytes)
       end
-      return Tessel.read(value) if value.respond_to?(:to_path) || value.is_a?(String)
+      # Phones store many photos sideways, so compare them as viewers show them.
+      return Tessel.read(value).then { |image| image.respond_to?(:upright) ? image.upright : image } if value.respond_to?(:to_path) || value.is_a?(String)
 
       raise TypeError, "unsupported image input: #{value.class}"
     end

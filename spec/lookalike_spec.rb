@@ -246,6 +246,21 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "compares the file of a photo upright" do
+    skip "needs Tessel 0.4" unless Tessel::Image.method_defined?(:upright)
+
+    Dir.mktmpdir do |directory|
+      # A red and a blue pixel side by side, which the Exif data turns by 90 degrees.
+      png = Tessel::PNG.encode(Tessel::Image.from_rgba(2, 1, [255, 0, 0, 255, 0, 0, 255, 255].pack("C*")))
+      exif = "MM\0*".b + [8, 1, 0x112, 3, 1, 6, 0].pack("NnnnNnn")
+      chunk = [exif.bytesize].pack("N") + "eXIf" + exif + [Zlib.crc32("eXIf".b + exif)].pack("N")
+      path = File.join(directory, "photo.png")
+      File.binwrite(path, png.byteslice(0, 33) + chunk + png.byteslice(33..))
+
+      expect(Lookalike.compare(path, Tessel::Image.from_rgba(1, 2, [255, 0, 0, 255, 0, 0, 255, 255].pack("C*"))).match?).to be(true)
+    end
+  end
+
   it "allows a share of the pixels to differ, whatever the image size" do
     changed = ->(scale) { [Tessel::Image.new(10 * scale, 10 * scale), Tessel::Image.new(10 * scale, 10 * scale).fill_rect(0, 0, 10 * scale, scale, "#ff0000")] }
 
