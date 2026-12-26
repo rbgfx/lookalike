@@ -122,10 +122,17 @@ module Lookalike
       if value.respond_to?(:width) && value.respond_to?(:height) && value.respond_to?(:to_rgba_bytes)
         return Tessel::Image.from_rgba(value.width, value.height, value.to_rgba_bytes)
       end
-      # Phones store many photos sideways, so compare them as viewers show them.
-      return Tessel.read(value).then { |image| image.respond_to?(:upright) ? image.upright : image } if value.respond_to?(:to_path) || value.is_a?(String)
+      return read(value) if value.respond_to?(:to_path) || value.is_a?(String)
 
       raise TypeError, "unsupported image input: #{value.class}"
+    end
+
+    # Phones store many photos sideways, so they are compared as viewers show them.
+    def read(path)
+      image = Tessel.read(path)
+      image.respond_to?(:upright) ? image.upright : image
+    rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
+      raise e.class, "#{path}: #{e.message}"
     end
   end
 
@@ -566,9 +573,10 @@ module Lookalike
 
   # Compares the PNG files of two folders by their relative paths.
   class Folders
-    # The status is :same, :changed, :missing from the actual folder, or :new in it.
+    # The status is :same, :changed, :missing from the actual folder, :new in it, or :broken for a file
+    # that cannot be read. Only a broken entry has an error.
     # An entry keeps no pixels, so a run may hold any number of images.
-    Entry = Struct.new(:name, :status, :diff_pixels, :size_change, :bounding_box)
+    Entry = Struct.new(:name, :status, :diff_pixels, :size_change, :bounding_box, :error)
 
     def initialize(expected, actual)
       @expected = expected.to_s.chomp("/")
@@ -591,8 +599,11 @@ module Lookalike
         status, result = compare_files(name, same.mode, options) || [:same, same]
         save(name, status, result, output) if output
         Entry.new(name, status, result.diff_pixels, result.size_change, result.bounding_box)
+      rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
+        save(name, :broken, { "error" => e.message }, output) if output
+        Entry.new(name, :broken, nil, nil, nil, e.message)
       end
-      Report.new(output).write(entries.reject { |entry| entry.status == :same }.map { |entry| File.join(output, "#{entry.name}.actual.png") }) if output
+      Report.new(output).write(entries.reject { |entry| %i[same broken].include?(entry.status) }.map { |entry| File.join(output, "#{entry.name}.actual.png") }) if output
       entries
     end
 
@@ -653,8 +664,6 @@ module Lookalike
 
       result = Lookalike.compare(expected, actual, **options)
       [result.match? ? :same : :changed, result]
-    rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
-      raise ArgumentError, "cannot compare #{name}.png: #{e.message}"
     end
 
     def paths(name)
@@ -663,7 +672,7 @@ module Lookalike
 
     # An image without a counterpart differs in every pixel.
     def unmatched(path, mode)
-      image = Tessel.read(path)
+      image = Input.read(path)
       Result.new(expected: image, actual: image, diff_pixels: image.width * image.height, max_delta: 255,
                  bounding_box: [0, 0, image.width, image.height], diff_image: nil, mode: mode, matched: false)
     end
@@ -674,12 +683,13 @@ module Lookalike
       expected_copy, actual_copy, diff = %w[expected actual diff].map { |kind| File.join(output, "#{name}.#{kind}.png") }
       FileUtils.mkdir_p(File.dirname(diff))
       FileUtils.rm_f([expected_copy, actual_copy, diff])
-      unless status == :same
+      # A broken image is not copied, so that "lookalike approve" cannot accept it.
+      unless %i[same broken].include?(status)
         FileUtils.cp(expected, expected_copy) unless status == :new
         FileUtils.cp(actual, actual_copy) unless status == :missing
       end
       result.diff_image.write(diff) if status == :changed
-      Report.new(output).record(name, result, status: status == :same ? "passed" : "failed", expected_path: expected, actual_path: actual,
+      Report.new(output).record(name, result, status: { same: "passed", broken: "broken" }.fetch(status, "failed"), expected_path: expected, actual_path: actual,
                                               diff_path: (diff if status == :changed))
     end
   end
@@ -765,6 +775,10 @@ module Lookalike
         "<section><h2>#{ERB::Util.html_escape(name)}</h2>#{summary}#{comparison}" \
           "#{"<img src='#{source.call(diff)}' alt='difference'>" if File.file?(diff)}</section>"
       end.join
+      broken = results.select { |result| result["status"] == "broken" }.sort_by { |result| result["name"] }.map do |result|
+        "<section><h2>#{ERB::Util.html_escape(result["name"])}</h2><p>broken, #{ERB::Util.html_escape(result["error"])}</p></section>"
+      end
+      body = broken.join + body
       counts = results.map { |result| result["status"] }.tally.sort.map { |name, count| "#{count} #{name}" }.join(", ")
       body = "<p>Every snapshot passed.</p>" if body.empty? && !results.empty?
       body = "<h1>#{ERB::Util.html_escape(counts)}</h1>#{body}" unless counts.empty?

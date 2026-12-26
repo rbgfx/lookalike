@@ -403,7 +403,16 @@ RSpec.describe Lookalike do
       expect(runs[1..]).to all(eq(runs[0]))
 
       File.write(File.join(actual, "3.png"), "broken")
-      expect(run_cli("diff", expected, actual, "--jobs", "3")).to eq(["lookalike: cannot compare 3.png: unknown image format\n", 2])
+      broken = "broken   3.png  #{actual}/3.png: unknown image format"
+      [1, 3].each do |jobs|
+        output = File.join(directory, "broken-#{jobs}")
+        text, status = run_cli("diff", expected, actual, "-o", output, "--jobs", jobs.to_s)
+        expect([text.lines(chomp: true), status]).to eq([[runs[0][0].lines(chomp: true)[0], broken, *runs[0][0].lines(chomp: true)[2..5], "#{output}/index.html"], 2])
+        expect(File.read(File.join(output, "index.html"))).to include("1 broken, 4 failed", "<h2>3</h2><p>broken, #{actual}/3.png: unknown image format</p>")
+        expect(run_cli("approve", "--all", "--output", output, "--snapshots", File.join(directory, "approved-#{jobs}")).first.scan(/\d+(?=\.png)/)).to eq(%w[2 5 6])
+      end
+      entry = JSON.parse(run_cli("diff", expected, actual, "--json").first)["differing"].find { |image| image["name"] == "3.png" }
+      expect(entry).to include("status" => "broken", "error" => "#{actual}/3.png: unknown image format")
       expect(run_cli("diff", expected, actual, "--jobs", "0")).to eq(["lookalike: jobs must be a positive integer\n", 2])
     end
   end
@@ -421,7 +430,8 @@ RSpec.describe Lookalike do
       end
       Dir.mkdir(File.join(directory, "broken"))
       File.write(File.join(directory, "broken", "a.png"), "not an image")
-      expect(run_cli("diff", images, File.join(directory, "broken")).first).to include("cannot compare a.png")
+      expect(run_cli("diff", images, File.join(directory, "broken"))).to eq(["broken   a.png  #{directory}/broken/a.png: unknown image format\n1 of 1 images differ\n", 2])
+      expect(run_cli("diff", File.join(images, "a.png"), File.join(directory, "broken", "a.png"))).to eq(["lookalike: #{directory}/broken/a.png: unknown image format\n", 2])
     end
   end
 
