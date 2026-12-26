@@ -8,6 +8,7 @@
 - Name the file in the message about an image that cannot be read.
 - Name the valid values when an option has an unknown one.
 - Compare large images with few changes in half the time. A small change in a screenshot of 1920x1080 pixels takes about 65 ms.
+- End without a list of running methods when Ctrl-C stops the command.
 
 ## [0.6.0] - 2026-12-26
 
