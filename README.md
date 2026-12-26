@@ -177,8 +177,8 @@ new      signup.png
 tmp/screens/index.html
 ~~~
 
-A changed pair of screenshots with 1920x1080 pixels takes about half a second. `--jobs 4` compares four
-pairs at a time, each in its own process.
+A changed pair of screenshots with 1920x1080 pixels takes about half a second. The command compares
+up to eight pairs at a time, one for each processor, and `--jobs` changes that number.
 
 A missing or new image counts as a difference. An image that cannot be read is listed as `broken`,
 and the exit status is 2. Accept the changed and new images:

@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "etc"
 require "json"
 require "optparse"
 require "lookalike"
@@ -18,7 +19,8 @@ USAGE = <<~TEXT
 
   diff compares two images, and -o writes a diff image. With two folders, it compares
   their PNG files by name, and -o writes an HTML report to the folder PATH.
-  --jobs compares that many of them at a time. --json prints the result for other programs.
+  --jobs compares that many of them at a time, by default one for each processor, up to 8.
+  --json prints the result for other programs.
   unused lists the snapshots that no test has compared since the output folder was deleted.
 TEXT
 
@@ -46,7 +48,7 @@ begin
     options = { mode: :channel }
     output = nil
     exit_code = false
-    jobs = 1
+    jobs = Etc.nprocessors.clamp(1, 8)
     json = false
     OptionParser.new do |opts|
       opts.on("-o PATH") { |path| output = path }

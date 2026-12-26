@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Compare two folders with up to eight processors. The command used one without `--jobs`.
 - Go on after an image that cannot be read when `lookalike diff` compares two folders. The list and the report show it as `broken` with the reason, and the exit status is still 2. Until now the command stopped without any result.
 - Name the file in the message about an image that cannot be read.
 - Name the valid values when an option has an unknown one.
