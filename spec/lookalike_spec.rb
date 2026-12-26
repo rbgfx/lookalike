@@ -255,6 +255,7 @@ RSpec.describe Lookalike do
     Dir.mktmpdir do |directory|
       paths = { "a.png" => expected, "b.png" => actual }.map { |name, image| image.write(File.join(directory, name)) }
       expect(run_cli("diff", *paths, "--exit-code", "--ignore-region", "1,1,2,1", "--ignore-region", "1,2,1,1")).to eq(["1 differing pixels in 2,2,1,1\n", 1])
+      expect(run_cli("diff", *paths, "--ignore-region", "1,1,2")).to eq(["lookalike: invalid argument: --ignore-region 1,1,2\n", 2])
     end
   end
 

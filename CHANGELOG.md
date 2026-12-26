@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Name the option in the message about a wrong `--ignore-region`.
+
 ## [0.7.0] - 2026-12-26
 
 - Compare two folders with up to eight processors. The command used one without `--jobs`.
