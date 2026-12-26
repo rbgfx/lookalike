@@ -5,6 +5,9 @@ require "json"
 require "optparse"
 require "lookalike"
 
+# Image processing here is Ruby code, which YJIT often runs in half the time. Ruby 3.3 can turn it on here.
+RubyVM::YJIT.enable if defined?(RubyVM::YJIT) && RubyVM::YJIT.respond_to?(:enable)
+
 USAGE = <<~TEXT
   usage: lookalike report [DIR] [--embed]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
