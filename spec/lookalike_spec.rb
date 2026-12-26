@@ -633,9 +633,19 @@ RSpec.describe Lookalike do
     end
   end
 
-  def run_cli(*arguments)
+  it "reads names in any script from the command line without a locale" do
+    Dir.mktmpdir do |directory|
+      folders = %w[前 後].map { |name| File.join(directory, name).tap { |folder| Dir.mkdir(folder) } }
+      folders.zip(%w[#000000 #ffffff]) { |folder, color| Tessel::Image.new(2, 1, fill: color).write(File.join(folder, "画面.png")) }
+
+      output, status = run_cli("diff", *folders, "-o", File.join(directory, "差"), environment: { "LC_ALL" => "C" })
+      expect([output.dup.force_encoding("UTF-8").lines.first, status]).to eq(["changed  画面.png  2 differing pixels in 0,0,2,1\n", 0])
+    end
+  end
+
+  def run_cli(*arguments, environment: {})
     root = File.expand_path("..", __dir__)
-    output, status = Open3.capture2e(RbConfig.ruby, "-I#{File.join(root, "lib")}", File.join(root, "exe", "lookalike"), *arguments)
+    output, status = Open3.capture2e(environment, RbConfig.ruby, "-I#{File.join(root, "lib")}", File.join(root, "exe", "lookalike"), *arguments)
     [output, status.exitstatus]
   end
 
