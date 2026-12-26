@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.6.0] - 2026-12-26
 
 - `lookalike diff --json` prints the result of two images or two folders for other programs.
 - Compare the files of photos upright, as viewers show them. A phone photo and its upright copy had different sizes.
