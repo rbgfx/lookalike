@@ -22,6 +22,18 @@ RSpec.describe Lookalike do
     expect(result.bounding_box).to eq([2, 1, 1, 1])
   end
 
+  it "darkens the equal pixels of a diff image and marks the others" do
+    expected = Tessel::Image.new(3, 4, fill: [90, 60, 31, 255])
+    expected[0, 0] = [0, 0, 0, 0]
+    actual = expected.dup
+    [[1, 1], [2, 1], [0, 3]].each { |x, y| actual[x, y] = [90, 60, 200, 255] }
+
+    picture = Lookalike.compare(expected, actual).diff_image
+    marked, equal = 4.times.to_a.product(3.times.to_a).map { |y, x| [[x, y], picture[x, y]] }.partition { |_, color| color.first == 255 }
+    expect(marked).to eq([[1, 1], [2, 1], [0, 3]].map { |place| [place, [255, 30, 0, 255]] })
+    expect(equal.map(&:last).tally).to eq([0, 0, 0, 255] => 1, [30, 20, 10, 255] => 8)
+  end
+
   it "accepts image-like objects" do
     image = Tessel::Image.new(1, 1, fill: "#123456")
     object = Struct.new(:width, :height, :to_rgba_bytes).new(1, 1, image.bytes)
