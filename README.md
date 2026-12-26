@@ -177,7 +177,7 @@ new      signup.png
 tmp/screens/index.html
 ~~~
 
-Large screenshots take a second or two per changed pair. `--jobs 4` compares four
+A changed pair of screenshots with 1920x1080 pixels takes about half a second. `--jobs 4` compares four
 pairs at a time, each in its own process.
 
 A missing or new image counts as a difference. Accept the changed and new images:
