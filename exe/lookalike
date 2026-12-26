@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require "json"
 require "optparse"
 require "lookalike"
 
@@ -8,13 +9,13 @@ USAGE = <<~TEXT
   usage: lookalike report [DIR] [--embed]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
-                        [--ignore-region X,Y,W,H]... [--jobs N] [--exit-code]
+                        [--ignore-region X,Y,W,H]... [--jobs N] [--json] [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
          lookalike unused [--snapshots DIR] [--output DIR] [--exit-code]
 
   diff compares two images, and -o writes a diff image. With two folders, it compares
   their PNG files by name, and -o writes an HTML report to the folder PATH.
-  --jobs compares that many of them at a time.
+  --jobs compares that many of them at a time. --json prints the result for other programs.
   unused lists the snapshots that no test has compared since the output folder was deleted.
 TEXT
 
@@ -43,6 +44,7 @@ begin
     output = nil
     exit_code = false
     jobs = 1
+    json = false
     OptionParser.new do |opts|
       opts.on("-o PATH") { |path| output = path }
       opts.on("--mode MODE") { |mode| options[:mode] = mode }
@@ -53,12 +55,17 @@ begin
       opts.on("--ignore-antialiasing") { options[:ignore_antialiasing] = true }
       opts.on("--ignore-region X,Y,W,H", Array) { |region| (options[:ignore_regions] ||= []) << region.map { |value| Integer(value) } }
       opts.on("--jobs N", Integer) { |count| jobs = count }
+      opts.on("--json") { json = true }
       opts.on("--exit-code") { exit_code = true }
     end.parse!(ARGV)
     usage_error unless ARGV.length == 2
     if ARGV.any? { |path| File.directory?(path) }
       entries = Lookalike::Folders.new(*ARGV).compare(output: output, jobs: jobs, **options)
       differing = entries.reject { |entry| entry.status == :same }
+      if json
+        puts JSON.pretty_generate("images" => entries.length, "differing" => differing.map { |entry| entry.to_h.merge(name: "#{entry.name}.png") })
+        exit exit_code && differing.any? ? 1 : 0
+      end
       differing.each do |entry|
         details = "  #{describe(entry)}" if entry.status == :changed
         puts "#{entry.status.to_s.ljust(7)}  #{entry.name}.png#{details}"
@@ -69,7 +76,7 @@ begin
     end
     result = Lookalike.compare(*ARGV, **options)
     result.diff_image&.write(output) if output
-    puts describe(result)
+    puts json ? JSON.pretty_generate(result.to_h.merge("size_change" => result.size_change)) : describe(result)
     exit 1 if exit_code && !result.match?
   when "unused"
     exit_code = false

@@ -303,6 +303,15 @@ RSpec.describe Lookalike do
       expect(run_cli("diff", expected, actual, "--exit-code", "--max-delta", "2")).to eq(["0 differing pixels\n", 0])
       expect(run_cli("diff", "--mode", "perceptual", "--exit-code", expected, actual)).to eq(["0 differing pixels\n", 0])
       expect(run_cli("diff", expected, actual, "--exit-code", "--max-diff-pixels", "2").last).to eq(0)
+      output, status = run_cli("diff", expected, actual, "--json", "--exit-code")
+      expect([JSON.parse(output), status]).to eq([{ "match" => false, "diff_pixels" => 2, "diff_ratio" => 1.0, "max_delta" => 2, "bounding_box" => [0, 0, 2, 1],
+                                                    "mode" => "channel", "size_change" => nil }, 1])
+      folders = %w[old new].map { |name| File.join(directory, name).tap { |folder| Dir.mkdir(folder) } }
+      %w[a b].each { |name| FileUtils.cp(expected, File.join(folders[0], "#{name}.png")) }
+      FileUtils.cp(expected, File.join(folders[1], "a.png"))
+      output, status = run_cli("diff", *folders, "--json", "--exit-code")
+      expect([JSON.parse(output), status]).to eq([{ "images" => 2, "differing" => [{ "name" => "b.png", "status" => "missing", "diff_pixels" => 2, "size_change" => nil, "bounding_box" => [0, 0, 2, 1] }] }, 1])
+      expect(JSON.parse(run_cli("diff", folders[0], folders[0], "--json").first)).to eq("images" => 2, "differing" => [])
       output, status = run_cli("diff", expected, File.join(directory, "missing.png"))
       expect([output.lines.length, output.start_with?("lookalike: "), status]).to eq([1, true, 2])
       expect(run_cli("diff", expected).first).to start_with("usage:")

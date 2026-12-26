@@ -159,6 +159,7 @@ with status 1 when the images do not match. Mistakes in the command exit with 2:
 ~~~sh
 lookalike diff expected.png actual.png -o diff.png
 lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit-code
+lookalike diff expected.png actual.png --json
 ~~~
 
 Give two folders to compare their PNG files by name, such as the screenshots of a
