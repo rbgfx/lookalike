@@ -586,6 +586,30 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "prints a table of the snapshots that did not pass" do
+    with_snapshots(update: "1") do |config|
+      image = Tessel::Image.new(4, 1, fill: "#ff0000")
+      %w[pages/good pages/a|b].each { |name| Lookalike.assert_snapshot(image, name) }
+      ENV.delete("LOOKALIKE_UPDATE")
+      Lookalike.assert_snapshot(image, "pages/good")
+      expect(Lookalike::Report.new(config.output_dir).to_markdown.lines.first).to eq("### Snapshots: 1 passed, 1 updated\n")
+      changed = image.dup.tap { |copy| copy[1, 0] = "#0000ff" }
+      expect { Lookalike.assert_snapshot(changed, "pages/a|b") }.to raise_error(Lookalike::Mismatch) {
+        output, status = run_cli("report", "--markdown", config.output_dir)
+        expect([output, status]).to eq([<<~MARKDOWN, 0])
+          ### Snapshots: 1 failed, 1 passed
+
+          | Snapshot | Status | Difference |
+          | --- | --- | --- |
+          | pages/a\\|b | failed | 1 pixels (25.00%) in 1,0,1,1 |
+        MARKDOWN
+      }
+      File.delete(File.join(config.output_dir, "pages/a|b.expected.png"))
+      expect(Lookalike::Report.new(config.output_dir).to_markdown).to include("| failed | no expected image |")
+    end
+    expect(Lookalike::Report.new("no/such/folder").to_markdown).to eq("### Snapshots: no results\n")
+  end
+
   it "writes relative report paths for a directory with a trailing slash" do
     Dir.mktmpdir do |directory|
       Tessel::Image.new(1, 1).write(File.join(directory, "sample.actual.png"))

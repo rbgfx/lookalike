@@ -743,6 +743,22 @@ module Lookalike
       end
     end
 
+    # A table of the snapshots that did not pass, for the summary of a CI job.
+    def to_markdown
+      results = self.results
+      others = results.reject { |result| result["status"] == "passed" }.sort_by { |result| [result["status"], result["name"], result["variant"].to_s] }
+      rows = others.map do |result|
+        name = [result["name"], result["variant"]].compact.join("@")
+        region = " in #{result["bounding_box"].join(",")}" if result["bounding_box"]
+        missing = %w[expected actual].find { |kind| !File.file?(File.join(@output_dir, "#{name}.#{kind}.png")) }
+        difference = result["error"] || (missing && "no #{missing} image") || format("%d pixels (%.2f%%)%s", result["diff_pixels"], result["diff_ratio"] * 100, region)
+        "| #{[name, result["status"], difference].map { |cell| cell.to_s.gsub(/[\\|<`]/) { |sign| "\\#{sign}" }.tr("\n", " ") }.join(" | ")} |"
+      end
+      counts = results.map { |result| result["status"] }.tally.sort.map { |name, count| "#{count} #{name}" }.join(", ")
+      table = ["", "| Snapshot | Status | Difference |", "| --- | --- | --- |", *rows] if rows.any?
+      ["### Snapshots: #{counts.empty? ? "no results" : counts}", *table].join("\n") << "\n"
+    end
+
     # With embed, the page holds its images and leaves out snapshots that passed.
     def write(entries = self.entries, embed: false)
       path = File.join(@output_dir, "index.html")

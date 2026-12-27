@@ -19,13 +19,14 @@ if Encoding.default_external == Encoding::US_ASCII
 end
 
 USAGE = <<~TEXT
-  usage: lookalike report [DIR] [--embed]
+  usage: lookalike report [DIR] [--embed | --markdown]
          lookalike diff EXPECTED ACTUAL [-o PATH] [--mode channel|perceptual] [--threshold N] [--max-delta N]
                         [--max-diff-pixels N] [--max-diff-ratio N] [--ignore-antialiasing]
                         [--ignore-region X,Y,W,H]... [--jobs N] [--json] [--exit-code]
          lookalike approve NAME...|--all [--snapshots DIR] [--output DIR]
          lookalike unused [--snapshots DIR] [--output DIR] [--exit-code]
 
+  report writes an HTML page. --markdown prints a table of what did not pass, for the summary of a CI job.
   diff compares two images, and -o writes a diff image. With two folders, it compares
   their PNG files by name, and -o writes an HTML report to the folder PATH.
   --jobs compares that many of them at a time, by default one for each processor, up to 8.
@@ -50,9 +51,13 @@ begin
   when "help", "-h", "--help" then puts USAGE
   when "--version" then puts Lookalike::VERSION
   when "report"
-    embed = false
-    OptionParser.new { |opts| opts.on("--embed") { embed = true } }.parse!(ARGV)
-    puts Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir).write(embed: embed)
+    embed = markdown = false
+    OptionParser.new do |opts|
+      opts.on("--embed") { embed = true }
+      opts.on("--markdown") { markdown = true }
+    end.parse!(ARGV)
+    report = Lookalike::Report.new(ARGV.shift || Lookalike.config.output_dir)
+    puts markdown ? report.to_markdown : report.write(embed: embed)
   when "diff"
     options = { mode: :channel }
     output = nil

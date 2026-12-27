@@ -60,6 +60,7 @@ module Lookalike
     def initialize: (?path output_dir) -> void
     def results: () -> Array[Hash[String, untyped]]
     def unused: (?path snapshot_dir) -> Array[String]
+    def to_markdown: () -> String
     def write: (?untyped entries, ?embed: bool) -> String
   end
 end

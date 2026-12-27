@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Show the failed snapshots on the page of a CI run with `lookalike report --markdown >> "$GITHUB_STEP_SUMMARY"`.
 - Compare objects with a `to_image` method, such as a chart of Inkplot or a pipeline of Retouch, as in `assert_snapshot(chart)`.
 - Write a missing snapshot with `CI=false` or an empty `CI`, which both failed the test as on a CI server.
 - Name the option in the message about a wrong `--ignore-region`.

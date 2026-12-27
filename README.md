@@ -213,7 +213,9 @@ Build the report after the tests and store it with the images. On GitHub Actions
 ~~~yaml
       - run: bundle exec rake
       - if: failure()
-        run: bundle exec lookalike report --embed
+        run: |
+          bundle exec lookalike report --embed
+          bundle exec lookalike report --markdown >> "$GITHUB_STEP_SUMMARY"
       - if: failure()
         uses: actions/upload-artifact@v7
         with:
@@ -223,7 +225,8 @@ Build the report after the tests and store it with the images. On GitHub Actions
 
 Download the artifact from the page of the run and open its `index.html`. `--embed`
 writes all images into that file and leaves out snapshots that passed, so you can
-also send or store the file alone.
+also send or store the file alone. `--markdown` prints a table of the snapshots that did not
+pass, which GitHub shows on the page of the run.
 
 To accept the new images, approve what did not pass from the downloaded folder:
 
