@@ -695,6 +695,63 @@ RSpec.describe Lookalike do
     end
   end
 
+  describe "animations" do
+    def animation(changed: nil, count: 4, delay: 1 / 30.0)
+      frames = Array.new(count) { |index| Tessel::Image.new(30, 20, fill: "#336699").fill_rect(index * 4, 4, 4, 4, "#ff0000") }
+      frames[changed].fill_rect(20, 10, 5, 5, "#00ff00") if changed
+      Flipbook::Animation.new(frames: frames, delays: [delay] * count, loop: true)
+    end
+
+    before { require "flipbook" }
+
+    it "compares every frame, their number, and their speed" do
+      expect(described_class.compare(animation, animation)).to have_attributes(match?: true, animation_change: nil, diff_pixels: 0)
+      expect(described_class.compare(animation, animation(changed: 2))).to have_attributes(match?: false, animation_change: "frame 2 of 4", bounding_box: [20, 10, 5, 5])
+      expect(described_class.compare(animation, animation(changed: 2), max_diff_pixels: 25)).to have_attributes(match?: true, diff_pixels: 25)
+      expect(described_class.compare(animation, animation(count: 3))).to have_attributes(match?: false, animation_change: "expected 4 frames, actual 3")
+      expect(described_class.compare(animation(delay: 0.1), animation(delay: 0.2))).to have_attributes(match?: false, animation_change: "frame 0 lasts 0.2 s, not 0.1")
+      expect(described_class.compare(animation.frames.first, animation)).to have_attributes(match?: false, animation_change: "expected 1 frames, actual 4")
+    end
+
+    it "keeps them as snapshots, whose durations a file rounds" do
+      with_snapshots do |config|
+        expect { described_class.assert_snapshot(animation, "spinner") }.to raise_error(Lookalike::Pending)
+        expect(described_class.assert_snapshot(animation, "spinner")).to be_match
+        expect { described_class.assert_snapshot(animation(changed: 2), "spinner") }.to raise_error(Lookalike::Mismatch, /animation   : frame 2 of 4/)
+        expect(Lookalike::Report.new(config.output_dir).to_markdown).to include("in 20,10,5,5, frame 2 of 4")
+      end
+      with_snapshots(ci: "true") do
+        expect { described_class.assert_snapshot(animation, "spinner") }.to raise_error(Lookalike::Mismatch, /Snapshot missing/)
+      end
+    end
+
+    it "compares GIF and APNG files and folders from the command line" do
+      Dir.mktmpdir do |directory|
+        %w[before after].each { |name| Dir.mkdir(File.join(directory, name)) }
+        animation.write(File.join(directory, "a.gif"))
+        animation(changed: 1).write(File.join(directory, "b.gif"))
+        animation.write(File.join(directory, "before/spinner.png"))
+        animation(changed: 1).write(File.join(directory, "after/spinner.png"))
+        animation.write(File.join(directory, "before/gone.png"))
+        output, status = run_cli("diff", File.join(directory, "a.gif"), File.join(directory, "b.gif"), "--exit-code")
+        expect([output, status]).to eq(["25 differing pixels in 20,10,5,5 (frame 1 of 4)\n", 1])
+        output, status = run_cli("diff", File.join(directory, "before"), File.join(directory, "after"))
+        expect(status).to eq(0)
+        expect(output).to include("missing  gone.png", "spinner.png  25 differing pixels in 20,10,5,5 (frame 1 of 4)", "2 of 2 images differ")
+      end
+    end
+
+    it "asks for Flipbook, and names a broken file" do
+      Dir.mktmpdir do |directory|
+        path = File.join(directory, "a.gif")
+        File.binwrite(path, "GIF89a")
+        expect { described_class.compare(path, path) }.to raise_error(Tessel::DecodeError, /a\.gif: /)
+        allow(Lookalike::Input).to receive(:require).with("flipbook").and_raise(LoadError)
+        expect { described_class.compare(path, path) }.to raise_error(ArgumentError, /a\.gif: animations need the flipbook gem/)
+      end
+    end
+  end
+
   def run_cli(*arguments, environment: {})
     root = File.expand_path("..", __dir__)
     output, status = Open3.capture2e(environment, RbConfig.ruby, "-I#{File.join(root, "lib")}", File.join(root, "exe", "lookalike"), *arguments)

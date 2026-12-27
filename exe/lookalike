@@ -27,8 +27,8 @@ USAGE = <<~TEXT
          lookalike unused [--snapshots DIR] [--output DIR] [--exit-code]
 
   report writes an HTML page. --markdown prints a table of what did not pass, for the summary of a CI job.
-  diff compares two images, and -o writes a diff image. With two folders, it compares
-  their PNG files by name, and -o writes an HTML report to the folder PATH.
+  diff compares two images, or two GIF or APNG files frame by frame, and -o writes a diff image.
+  With two folders, it compares their PNG files by name, and -o writes an HTML report to the folder PATH.
   --jobs compares that many of them at a time, by default one for each processor, up to 8.
   --json prints the result for other programs.
   unused lists the snapshots that no test has compared since the output folder was deleted.
@@ -42,7 +42,8 @@ end
 # The region has the format of --ignore-region.
 def describe(difference)
   region = " in #{difference.bounding_box.join(",")}" if difference.bounding_box
-  "#{difference.diff_pixels} differing pixels#{region}#{" (#{difference.size_change})" if difference.size_change}"
+  changes = [difference.size_change, difference.animation_change].compact
+  "#{difference.diff_pixels} differing pixels#{region}#{" (#{changes.join("; ")})" if changes.any?}"
 end
 
 command = ARGV.shift
@@ -87,7 +88,7 @@ begin
       else 0
       end
       if json
-        puts JSON.pretty_generate("images" => entries.length, "differing" => differing.map { |entry| entry.to_h.merge(name: "#{entry.name}.png").reject { |key, value| key == :error && value.nil? } })
+        puts JSON.pretty_generate("images" => entries.length, "differing" => differing.map { |entry| entry.to_h.merge(name: "#{entry.name}.png").reject { |key, value| %i[error animation_change].include?(key) && value.nil? } })
         exit status
       end
       differing.each do |entry|

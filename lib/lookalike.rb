@@ -29,6 +29,7 @@ module Lookalike
 
       "Snapshot mismatch: #{@name}\n" \
         "#{"  size        : #{@result.size_change}\n" if @result.size_change}" \
+        "#{"  animation   : #{@result.animation_change}\n" if @result.animation_change}" \
         "  diff pixels : #{@result.diff_pixels}\n" \
         "  diff ratio  : #{format("%.5f", @result.diff_ratio.ceil(5))}\n" \
         "  max delta   : #{@result.max_delta}\n" \
@@ -56,9 +57,11 @@ module Lookalike
   class Pending < Error; end
 
   class Result
-    attr_reader :expected, :actual, :diff_pixels, :max_delta, :bounding_box, :diff_image, :mode
+    # For animations, the images are those of the first frame that differs, and animation_change says which one
+    # it is, or how the number or the duration of the frames changed.
+    attr_reader :expected, :actual, :diff_pixels, :max_delta, :bounding_box, :diff_image, :mode, :animation_change
 
-    def initialize(expected:, actual:, diff_pixels:, max_delta:, bounding_box:, diff_image:, mode:, matched:)
+    def initialize(expected:, actual:, diff_pixels:, max_delta:, bounding_box:, diff_image:, mode:, matched:, animation_change: nil)
       @expected = expected
       @actual = actual
       @diff_pixels = diff_pixels
@@ -67,6 +70,13 @@ module Lookalike
       @diff_image = diff_image
       @mode = mode
       @matched = matched
+      @animation_change = animation_change
+    end
+
+    # The same result for a frame of an animation.
+    def in_animation(change, matched: match?)
+      Result.new(expected: expected, actual: actual, diff_pixels: diff_pixels, max_delta: max_delta, bounding_box: bounding_box,
+                 diff_image: diff_image, mode: mode, matched: matched, animation_change: change)
     end
 
     def match?
@@ -87,7 +97,7 @@ module Lookalike
 
     def to_h
       { "match" => match?, "diff_pixels" => diff_pixels, "diff_ratio" => diff_ratio, "max_delta" => max_delta,
-        "bounding_box" => bounding_box, "mode" => mode.to_s }
+        "bounding_box" => bounding_box, "mode" => mode.to_s, **(animation_change ? { "animation_change" => animation_change } : {}) }
     end
   end
 
@@ -117,8 +127,9 @@ module Lookalike
   module Input
     module_function
 
+    # Returns an image, or an animation with frames and delays.
     def normalize(value)
-      return value if value.is_a?(Tessel::Image)
+      return value if value.is_a?(Tessel::Image) || animation?(value)
       if value.respond_to?(:width) && value.respond_to?(:height) && value.respond_to?(:to_rgba_bytes)
         return Tessel::Image.from_rgba(value.width, value.height, value.to_rgba_bytes)
       end
@@ -129,6 +140,9 @@ module Lookalike
       raise TypeError, "unsupported image input: #{value.class}"
     end
 
+    def animation?(value) = value.respond_to?(:frames) && value.respond_to?(:delays)
+    def still(value) = animation?(value) ? value.frames.first : value
+
     # Most compared images did not change, and their files need no second decoding.
     def same_file?(expected, actual)
       [expected, actual].all? { |value| (value.is_a?(String) || value.respond_to?(:to_path)) && File.file?(value) } && FileUtils.compare_file(expected, actual)
@@ -136,10 +150,34 @@ module Lookalike
 
     # Phones store many photos sideways, so they are compared as viewers show them.
     def read(path)
+      return read_animation(path) if animated_file?(path)
+
       image = Tessel.read(path)
       image.respond_to?(:upright) ? image.upright : image
     rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
       raise e.class, "#{path}: #{e.message}"
+    end
+
+    # The control chunk of an animated PNG file comes before the image, which is the first frame only.
+    def animated_file?(path)
+      return false unless File.file?(path)
+
+      bytes = File.binread(path)
+      bytes.start_with?("GIF8") || (bytes.start_with?(Tessel::SIGNATURE) && bytes[/acTL|IDAT/n] == "acTL")
+    end
+
+    def read_animation(path)
+      begin
+        require "flipbook"
+      rescue LoadError
+        raise ArgumentError, "#{path}: animations need the flipbook gem; run `gem install flipbook`"
+      end
+      begin
+        # Flipbook reads less by default, because it also reads files of strangers.
+        Flipbook.read_animation(path, max_total_pixels: 500_000_000)
+      rescue Flipbook::Error => e
+        raise Tessel::DecodeError, "#{path}: #{e.message}"
+      end
     end
   end
 
@@ -372,10 +410,14 @@ module Lookalike
     raise ArgumentError, "threshold must be finite and non-negative" unless threshold.finite? && !threshold.negative?
     same = Input.same_file?(expected, actual)
     expected = Input.normalize(expected)
+    original = same ? expected.dup : Input.normalize(actual)
+    if [expected, original].any? { |input| Input.animation?(input) }
+      return compare_animations(expected, original, mode: mode, max_delta: max_delta, allowed_pixels: allowed_pixels, max_diff_ratio: max_diff_ratio, threshold: threshold, ignore_antialiasing: ignore_antialiasing, ignore_regions: ignore_regions)
+    end
+
     # Rounding first keeps 0.29 of 100 pixels at 29 despite the float error.
     allowed_pixels = [allowed_pixels, (max_diff_ratio * expected.width * expected.height).round(6).floor].max
     options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
-    original = same ? expected.dup : Input.normalize(actual)
     actual = hide_regions(expected, original, ignore_regions)
     unless expected.width == actual.width && expected.height == actual.height
       width = [expected.width, actual.width].max
@@ -418,6 +460,28 @@ module Lookalike
     Result.new(expected: expected, actual: original, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: matched)
   end
 
+  # Compares each frame with the one at the same place, up to the first that does not match. The limits apply to each frame.
+  def compare_animations(expected, actual, **options)
+    frames, delays = [expected, actual].map { |input| Input.animation?(input) ? [input.frames, input.delays] : [[input], [nil]] }.transpose
+    counts = frames.map(&:length)
+    worst = nil
+    counts.min.times do |index|
+      result = compare(frames[0][index], frames[1][index], **options)
+      return result.in_animation("frame #{index} of #{counts[0]}") unless result.match?
+
+      worst = result if worst.nil? || result.diff_pixels > worst.diff_pixels
+    end
+    return worst.in_animation("expected #{counts[0]} frames, actual #{counts[1]}", matched: false) unless counts.uniq.one?
+
+    # Files round the durations, so less than a millisecond does not count.
+    index = delays[0].zip(delays[1]).find_index { |before, after| (before - after).abs >= 0.001 } if counts[0] > 1
+    return worst unless index
+
+    seconds = delays.map { |list| list[index].to_f.round(3) }
+    worst.in_animation("frame #{index} lasts #{seconds[1]} s, not #{seconds[0]}", matched: false)
+  end
+  private_class_method :compare_animations
+
   # Copies the expected pixels over the ignored regions, so nothing differs there.
   def hide_regions(expected, actual, regions)
     return actual if regions.empty?
@@ -459,7 +523,8 @@ module Lookalike
         raise Pending, "created new snapshot: #{expected_path}"
       end
 
-      result = compare(actual, Tessel::Image.new(actual.width, actual.height))
+      still = Input.still(actual)
+      result = compare(still, Tessel::Image.new(still.width, still.height))
       record_result(name, result, status: "failed", variant: variant, expected_path: expected_path, actual_path: actual_path)
       raise Mismatch.new(name, result: result, expected_path: expected_path, actual_path: actual_path, missing: true)
     end
@@ -584,7 +649,7 @@ module Lookalike
     # The status is :same, :changed, :missing from the actual folder, :new in it, or :broken for a file
     # that cannot be read. Only a broken entry has an error.
     # An entry keeps no pixels, so a run may hold any number of images.
-    Entry = Struct.new(:name, :status, :diff_pixels, :size_change, :bounding_box, :error)
+    Entry = Struct.new(:name, :status, :diff_pixels, :size_change, :bounding_box, :error, :animation_change)
 
     def initialize(expected, actual)
       @expected = expected.to_s.chomp("/")
@@ -606,7 +671,7 @@ module Lookalike
       entries = share(names, jobs) do |name|
         status, result = compare_files(name, same.mode, options) || [:same, same]
         save(name, status, result, output) if output
-        Entry.new(name, status, result.diff_pixels, result.size_change, result.bounding_box)
+        Entry.new(name, status, result.diff_pixels, result.size_change, result.bounding_box, nil, result.animation_change)
       rescue Tessel::DecodeError, Tessel::UnsupportedError, Tessel::LimitError => e
         save(name, :broken, { "error" => e.message }, output) if output
         Entry.new(name, :broken, nil, nil, nil, e.message)
@@ -680,7 +745,7 @@ module Lookalike
 
     # An image without a counterpart differs in every pixel.
     def unmatched(path, mode)
-      image = Input.read(path)
+      image = Input.still(Input.read(path))
       Result.new(expected: image, actual: image, diff_pixels: image.width * image.height, max_delta: 255,
                  bounding_box: [0, 0, image.width, image.height], diff_image: nil, mode: mode, matched: false)
     end
@@ -756,6 +821,7 @@ module Lookalike
       rows = others.map do |result|
         name = [result["name"], result["variant"]].compact.join("@")
         region = " in #{result["bounding_box"].join(",")}" if result["bounding_box"]
+        region = "#{region}, #{result["animation_change"]}" if result["animation_change"]
         missing = %w[expected actual].find { |kind| !File.file?(File.join(@output_dir, "#{name}.#{kind}.png")) }
         difference = result["error"] || (missing && "no #{missing} image") || format("%d pixels (%.2f%%)%s", result["diff_pixels"], result["diff_ratio"] * 100, region)
         "| #{[name, result["status"], difference].map { |cell| cell.to_s.gsub(/[\\|<`]/) { |sign| "\\#{sign}" }.tr("\n", " ") }.join(" | ")} |"
@@ -782,7 +848,7 @@ module Lookalike
         name = base.delete_prefix("#{@output_dir}/")
         sizes = [expected, actual].map { |file| File.binread(file, 8, 16).to_s.unpack("N2").map(&:to_i) if File.file?(file) }
         resized = " (expected #{sizes[0].join("x")}, actual #{sizes[1].join("x")})" if sizes.all? && sizes.uniq.length > 1
-        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels#{" in #{result["bounding_box"].join(",")}" if result["bounding_box"]}#{resized}")}</p>" if result
+        summary = "<p>#{ERB::Util.html_escape("#{result["status"]}, #{result["diff_pixels"]} differing pixels#{" in #{result["bounding_box"].join(",")}" if result["bounding_box"]}#{resized}#{", #{result["animation_change"]}" if result["animation_change"]}")}</p>" if result
         source = ->(file) { embed ? "data:image/png;base64,#{[File.binread(file)].pack("m0")}" : ERB::Util.html_escape(file.delete_prefix("#{@output_dir}/")) }
         comparison = if !File.file?(actual)
           "<p>no actual image</p><img src='#{source.call(expected)}' alt='expected'>"

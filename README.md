@@ -24,6 +24,7 @@ Lookalike turns rendered images into visual regression tests. It compares Tessel
 - RSpec, Minitest, and Test::Unit assertion helpers.
 - Snapshot approval flow for local development and CI.
 - Comparison of two folders of images from the command line, with an exit status for CI.
+- Animations, compared frame by frame.
 - HTML reports that list failures first, with an expected/actual overlay slider.
 
 ## Installation
@@ -108,6 +109,23 @@ assert_snapshot(chart, "charts/sales")
 Objects with `width`, `height`, and `to_rgba_bytes`, such as the framebuffers of RBGL, work
 too.
 
+### Animations
+
+With the [Flipbook](https://github.com/rbgfx/flipbook) gem, compare animations and the paths of GIF and
+APNG files. Each frame is compared with the one at the same place, and the limits
+apply to each frame. Another number of frames or another speed does not match either:
+
+~~~ruby
+require "flipbook"
+
+frames = Array.new(12) { |index| draw_spinner(index) }
+assert_snapshot(Flipbook::Animation.new(frames: frames, delays: [0.1] * 12, loop: true), "spinner")
+Lookalike.compare("before.gif", "after.gif").animation_change # => "frame 3 of 12"
+~~~
+
+The snapshot is an animated PNG file, so it moves in the browser and in the report.
+The numbers of frames start at 0, and the diff image shows the first frame that differs.
+
 ### Snapshots without a name
 
 Leave out the name to use the one of the test. The examples above would then compare
@@ -175,6 +193,7 @@ with status 1 when the images do not match. Mistakes in the command exit with 2:
 lookalike diff expected.png actual.png -o diff.png
 lookalike diff expected.png actual.png --mode perceptual --threshold 0.05 --exit-code
 lookalike diff expected.png actual.png --json
+lookalike diff expected.gif actual.gif
 ~~~
 
 Give two folders to compare their PNG files by name, such as the screenshots of a

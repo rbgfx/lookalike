@@ -1,7 +1,7 @@
 module Lookalike
   VERSION: String
 
-  # A Tessel image, a path, an object with to_image, or one with width, height, and to_rgba_bytes.
+  # A Tessel image, a Flipbook animation, a path, an object with to_image, or one with width, height, and to_rgba_bytes.
   type image = untyped
   # x, y, width, and height
   type region = [Integer, Integer, Integer, Integer]
@@ -34,6 +34,7 @@ module Lookalike
     attr_reader bounding_box: region?
     attr_reader diff_image: Tessel::Image?
     attr_reader mode: mode
+    attr_reader animation_change: String?
     def match?: () -> bool
     def diff_ratio: () -> Float
     def size_change: () -> String?
