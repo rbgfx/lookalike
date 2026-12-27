@@ -1,4 +1,70 @@
 module Lookalike
   VERSION: String
-  # See the writing guide of rbs: https://github.com/ruby/rbs#guides
+
+  # A Tessel image, a path, an object with to_image, or one with width, height, and to_rgba_bytes.
+  type image = untyped
+  # x, y, width, and height
+  type region = [Integer, Integer, Integer, Integer]
+  type mode = :perceptual | :channel
+
+  class Error < StandardError
+  end
+
+  class Mismatch < Error
+    attr_reader name: String | Symbol
+    attr_reader result: Result
+    attr_reader expected_path: String?
+    attr_reader actual_path: String?
+    attr_reader diff_path: String?
+  end
+
+  class Pending < Error
+  end
+
+  def self.config: () -> Config
+  def self.configure: () { (Config) -> void } -> void
+  def self.compare: (image expected, image actual, ?mode: mode | String, ?threshold: Numeric, ?max_delta: Numeric, ?max_diff_pixels: Integer?, ?allowed_pixels: Integer, ?max_diff_ratio: Numeric, ?ignore_antialiasing: bool, ?ignore_regions: Array[region]) -> Result
+  def self.assert_snapshot: (image actual, String | Symbol name, ?variant: (String | Symbol)?, **untyped options) -> Result
+
+  class Result
+    attr_reader expected: Tessel::Image
+    attr_reader actual: Tessel::Image
+    attr_reader diff_pixels: Integer
+    attr_reader max_delta: Numeric
+    attr_reader bounding_box: region?
+    attr_reader diff_image: Tessel::Image?
+    attr_reader mode: mode
+    def match?: () -> bool
+    def diff_ratio: () -> Float
+    def size_change: () -> String?
+    def to_h: () -> Hash[String, untyped]
+  end
+
+  class Config
+    attr_accessor snapshot_dir: path
+    attr_accessor output_dir: path
+    attr_accessor default_mode: mode
+    attr_accessor threshold: Numeric
+    attr_accessor max_diff_pixels: Integer
+    attr_accessor max_diff_ratio: Numeric
+    attr_reader variants: Hash[Symbol, Hash[Symbol, untyped]]
+    def variant: (String | Symbol name, **untyped options) -> void
+    def options_for: (String | Symbol name) -> Hash[Symbol, untyped]
+  end
+
+  module Assertions
+    def assert_snapshot: (image actual, ?(String | Symbol)? name, **untyped options) -> untyped
+  end
+
+  class Report
+    def initialize: (?path output_dir) -> void
+    def results: () -> Array[Hash[String, untyped]]
+    def unused: (?path snapshot_dir) -> Array[String]
+    def write: (?untyped entries, ?embed: bool) -> String
+  end
+end
+
+module Tessel
+  class Image
+  end
 end
