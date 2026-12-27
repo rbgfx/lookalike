@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.0] - 2026-12-28
 
 - Print the version with `lookalike -v` too, as the other commands of rbgfx do.
 - Compare animations frame by frame: GIF and APNG files, and `Flipbook::Animation` objects, also as snapshots. Only the first frame of an APNG file was compared, so that a change in another one passed without a word. This needs the flipbook gem, and without it an animated file raises an error.
