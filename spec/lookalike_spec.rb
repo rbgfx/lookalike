@@ -272,6 +272,20 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "reads two files with the same content only once" do
+    Dir.mktmpdir do |directory|
+      paths = %w[a.png b.png c.png].map { |name| File.join(directory, name) }
+      paths.zip(%w[#336699 #336699 #336698]) { |path, color| Tessel::Image.new(8, 4, fill: color).write(path) }
+      allow(Tessel).to receive(:read).and_call_original
+
+      result = Lookalike.compare(paths[0], Pathname(paths[1]))
+      expect([result.match?, result.diff_pixels, result.actual.width]).to eq([true, 0, 8])
+      expect(Tessel).to have_received(:read).once
+      expect(Lookalike.compare(paths[0], paths[2], mode: :channel).diff_pixels).to eq(32)
+      expect { Lookalike.compare(paths[0], "#{paths[1]}.missing") }.to raise_error(Errno::ENOENT)
+    end
+  end
+
   it "compares the file of a photo upright" do
     skip "needs Tessel 0.4" unless Tessel::Image.method_defined?(:upright)
 

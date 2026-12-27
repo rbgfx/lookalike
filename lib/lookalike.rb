@@ -129,6 +129,11 @@ module Lookalike
       raise TypeError, "unsupported image input: #{value.class}"
     end
 
+    # Most compared images did not change, and their files need no second decoding.
+    def same_file?(expected, actual)
+      [expected, actual].all? { |value| (value.is_a?(String) || value.respond_to?(:to_path)) && File.file?(value) } && FileUtils.compare_file(expected, actual)
+    end
+
     # Phones store many photos sideways, so they are compared as viewers show them.
     def read(path)
       image = Tessel.read(path)
@@ -365,11 +370,12 @@ module Lookalike
     raise ArgumentError, "max delta must be between 0 and 255" unless max_delta.between?(0, 255)
     threshold = Float(threshold)
     raise ArgumentError, "threshold must be finite and non-negative" unless threshold.finite? && !threshold.negative?
+    same = Input.same_file?(expected, actual)
     expected = Input.normalize(expected)
     # Rounding first keeps 0.29 of 100 pixels at 29 despite the float error.
     allowed_pixels = [allowed_pixels, (max_diff_ratio * expected.width * expected.height).round(6).floor].max
     options = { mode: mode, max_delta: max_delta, threshold: threshold, allowed_pixels: allowed_pixels, ignore_antialiasing: ignore_antialiasing }
-    original = Input.normalize(actual)
+    original = same ? expected.dup : Input.normalize(actual)
     actual = hide_regions(expected, original, ignore_regions)
     unless expected.width == actual.width && expected.height == actual.height
       width = [expected.width, actual.width].max
