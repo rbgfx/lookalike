@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Print the version with `lookalike -v` too, as the other commands of rbgfx do.
 - Compare animations frame by frame: GIF and APNG files, and `Flipbook::Animation` objects, also as snapshots. Only the first frame of an APNG file was compared, so that a change in another one passed without a word. This needs the flipbook gem, and without it an animated file raises an error.
 - Compare two files with the same content in about half the time.
 - Show the failed snapshots on the page of a CI run with `lookalike report --markdown >> "$GITHUB_STEP_SUMMARY"`.

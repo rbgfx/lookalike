@@ -50,7 +50,7 @@ command = ARGV.shift
 begin
   case command
   when "help", "-h", "--help" then puts USAGE
-  when "--version" then puts Lookalike::VERSION
+  when "--version", "-v" then puts Lookalike::VERSION
   when "report"
     embed = markdown = false
     OptionParser.new do |opts|

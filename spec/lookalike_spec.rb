@@ -522,6 +522,7 @@ RSpec.describe Lookalike do
     expect(run_cli("unknown").last).to eq(2)
     expect(run_cli("--help")).to match([start_with("usage:"), 0])
     expect(run_cli("--version")).to eq(["#{Lookalike::VERSION}\n", 0])
+    expect(run_cli("-v")).to eq(run_cli("--version"))
   end
 
   it "lists failures first in reports with their status and difference" do
