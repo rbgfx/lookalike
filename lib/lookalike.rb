@@ -176,7 +176,7 @@ module Lookalike
         # Flipbook reads less by default, because it also reads files of strangers.
         Flipbook.read_animation(path, max_total_pixels: 500_000_000)
       rescue Flipbook::Error => e
-        raise Tessel::DecodeError, "#{path}: #{e.message}"
+        raise Tessel::DecodeError, e.message
       end
     end
   end

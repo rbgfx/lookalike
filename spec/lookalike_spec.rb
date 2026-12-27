@@ -745,7 +745,7 @@ RSpec.describe Lookalike do
       Dir.mktmpdir do |directory|
         path = File.join(directory, "a.gif")
         File.binwrite(path, "GIF89a")
-        expect { described_class.compare(path, path) }.to raise_error(Tessel::DecodeError, /a\.gif: /)
+        expect { described_class.compare(path, path) }.to raise_error(Tessel::DecodeError, /\A#{path}: (?!.*a\.gif)/)
         allow(Lookalike::Input).to receive(:require).with("flipbook").and_raise(LoadError)
         expect { described_class.compare(path, path) }.to raise_error(ArgumentError, /a\.gif: animations need the flipbook gem/)
       end
