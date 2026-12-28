@@ -127,8 +127,9 @@ begin
     names = if all
       # A passing image may still differ within the limits, so approving it would let the snapshot drift.
       results = Lookalike::Report.new.results_by_image
-      Dir[File.join(Lookalike.config.output_dir, "**", "*.actual.png")].reject { |file| results.dig(File.expand_path(file), "status") == "passed" }.map do |file|
-        file.delete_prefix("#{Lookalike.config.output_dir}/").delete_suffix(".actual.png")
+      folder = Lookalike.config.output_dir
+      Dir.glob("**/*.actual.png", base: folder).sort.reject { |file| results.dig(File.expand_path(file, folder), "status") == "passed" }.map do |file|
+        file.delete_suffix(".actual.png")
       end
     else
       ARGV

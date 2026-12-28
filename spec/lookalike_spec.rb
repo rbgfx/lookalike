@@ -466,7 +466,7 @@ RSpec.describe Lookalike do
   it "approves snapshots in chosen directories from the command line" do
     Dir.mktmpdir do |directory|
       snapshots = File.join(directory, "spec", "snapshots")
-      output = File.join(directory, "out")
+      output = File.join(directory, "out [1]")
       FileUtils.mkdir_p(File.join(output, "nested"))
       image = Tessel::Image.new(1, 1, fill: "#ff0000")
       image.write(File.join(output, "nested", "a.actual.png"))
@@ -558,7 +558,7 @@ RSpec.describe Lookalike do
       ENV.delete("LOOKALIKE_UPDATE")
       Lookalike.assert_snapshot(Tessel::Image.new(2, 1, fill: "#656565"), "close", variant: :metal)
       expect { Lookalike.assert_snapshot(Tessel::Image.new(2, 1), "far") }.to raise_error(Lookalike::Mismatch)
-      moved = "#{config.output_dir}-from-ci"
+      moved = "#{config.output_dir} [from] {ci}"
       File.rename(config.output_dir, moved)
 
       html = File.read(Lookalike::Report.new(moved).write)

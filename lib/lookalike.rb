@@ -783,12 +783,12 @@ module Lookalike
 
     # The path of each actual image, also when only the expected image exists.
     def entries
-      Dir[File.join(@output_dir, "**", "*.{actual,expected}.png")].map { |path| path.sub(/\.expected\.png\z/, ".actual.png") }.uniq.sort
+      Dir.glob("**/*.{actual,expected}.png", base: @output_dir).map { |path| File.join(@output_dir, path.sub(/\.expected\.png\z/, ".actual.png")) }.uniq.sort
     end
 
     def results
-      Dir[File.join(@output_dir, "results", "*.json")].filter_map do |file|
-        JSON.parse(File.read(file))
+      Dir.glob("results/*.json", base: @output_dir).sort.filter_map do |file|
+        JSON.parse(File.read(File.join(@output_dir, file)))
       rescue JSON::ParserError
         nil
       end
