@@ -35,7 +35,7 @@ USAGE = <<~TEXT
 TEXT
 
 def usage_error
-  warn USAGE
+  $stderr.puts USAGE
   exit 2
 end
 
@@ -145,6 +145,6 @@ begin
     usage_error
   end
 rescue ArgumentError, SystemCallError, OptionParser::ParseError => e
-  warn "lookalike: #{e.message.sub(/ @ \w+(?= - )/, "")}"
+  $stderr.puts "lookalike: #{e.message.sub(/ @ \w+(?= - )/, "")}"
   exit 2
 end
