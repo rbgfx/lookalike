@@ -72,6 +72,34 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "reports the area of the differences and of the added pixels together" do
+    expected = Tessel::Image.new(10, 8, fill: "#ffffff")
+    { [12, 8] => [3, 0, 9, 8], [10, 11] => [0, 2, 10, 9], [12, 11] => [0, 0, 12, 11], [7, 8] => [3, 0, 7, 8], [12, 5] => [0, 0, 12, 8] }.each do |size, box|
+      actual = Tessel::Image.new(*size, fill: "#ffffff")
+      actual[3, 2] = "#000000"
+      extra = [size[0], 10].max * [size[1], 8].max - [size[0], 10].min * [size[1], 8].min
+      expect(Lookalike.compare(expected, actual)).to have_attributes(bounding_box: box, diff_pixels: extra + 1, match?: false)
+    end
+    expect(Lookalike.compare(expected, Tessel::Image.new(12, 8, fill: "#ffffff")).bounding_box).to eq([10, 0, 2, 8])
+    expect(Lookalike.compare(expected, Tessel::Image.new(10, 6, fill: "#ffffff")).bounding_box).to eq([0, 6, 10, 2])
+  end
+
+  it "reports nothing for equal images, and no delta when every difference is allowed" do
+    image = Tessel::Image.new(2, 2, fill: "#102030")
+    expect(Lookalike.compare(image, image.dup)).to have_attributes(match?: true, diff_pixels: 0, max_delta: 0, bounding_box: nil, diff_image: nil)
+    near = Tessel::Image.new(2, 2, fill: "#132030")
+    expect(Lookalike.compare(image, near, mode: :channel, max_delta: 3)).to have_attributes(match?: true, diff_pixels: 0, max_delta: 0, bounding_box: nil)
+  end
+
+  it "measures the largest change of a channel" do
+    4.times do |channel|
+      [[0, 255], [101, 50], [200, 7], [16, 17], [254, 255], [129, 128]].each do |values|
+        images = values.map { |value| Tessel::Image.new(1, 1, fill: Array.new(4, 90).tap { |color| color[channel] = value }) }
+        expect(Lookalike.compare(*images, mode: :channel).max_delta).to eq((values[0] - values[1]).abs)
+      end
+    end
+  end
+
   it "measures the perceptual distance of two colors on white in the YIQ color space" do
     random = Random.new(4)
     on_white = ->(color) { color.first(3).map { |channel| (channel * color[3] + 255 * (255 - color[3])) / 255r / 255 } }
@@ -92,6 +120,18 @@ RSpec.describe Lookalike do
     40.times do
       pair = Array.new(2) { noise(random, 1, 1) }
       expect(Lookalike.compare(*pair).max_delta).to eq((distance.call(*pair.map { |image| image[0, 0] }) * 255).round)
+    end
+    # Two rows of 200 colors, of which some are almost opaque.
+    colors = Array.new(200) { Array.new(2) { [*Array.new(3) { random.rand(256) }, [255, 254, 253, 1, 77].sample(random: random)] } }
+    colors.each do |left, right|
+      images = [left, right].map { |color| Tessel::Image.new(1, 1, fill: color) }
+      expect(Lookalike.compare(*images).max_delta).to eq((distance.call(left, right) * 255).round), [left, right].inspect
+    end
+    # Neighbors that share a color with the pixel before.
+    white, gray, red = "#ffffff", "#f8f8f8", "#ff0000"
+    [[white, white], [gray, red]].permutation.each do |rows|
+      images = rows.map { |row| Tessel::Image.new(2, 1).tap { |image| row.each_with_index { |color, x| image[x, 0] = color } } }
+      expect(Lookalike.compare(*images)).to have_attributes(diff_pixels: 1, bounding_box: [1, 0, 1, 1])
     end
     invisible = [[200, 0, 0, 0], [0, 90, 0, 0]].map { |color| Tessel::Image.new(1, 1, fill: color) }
     expect(Lookalike.compare(*invisible, threshold: 0).match?).to be(true)
@@ -143,6 +183,10 @@ RSpec.describe Lookalike do
     chart = Struct.new(:width, :height, :to_image).new(9, 9, image)
     expect(Lookalike.compare(image, chart, mode: :channel).match?).to be(true)
     expect { Lookalike.compare(image, 1) }.to raise_error(TypeError, "unsupported image input: Integer")
+    [{ width: 1, to_rgba_bytes: image.bytes }, { height: 1, to_rgba_bytes: image.bytes }, { frames: [image] }, { delays: [1] }].each do |fields|
+      object = Struct.new(*fields.keys).new(*fields.values)
+      expect { Lookalike.compare(image, object) }.to raise_error(TypeError, /\Aunsupported image input: /)
+    end
   end
 
   it "validates comparison options even for equal or differently sized images" do
@@ -733,6 +777,24 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "notices changes in files of the same length, and removes the images of an earlier report" do
+    Dir.mktmpdir do |directory|
+      expected, actual, output = %w[old new report].map { |name| File.join(directory, name) }
+      [expected, actual].each { |folder| Dir.mkdir(folder) }
+      folders = described_class::Folders.new(expected, actual)
+      expect { folders.compare }.to raise_error(ArgumentError, "no PNG files in #{expected} or #{actual}")
+
+      red, green = %w[#ff0000 #00ff00].map { |color| Tessel::Image.new(1, 1, fill: color) }
+      sizes = { expected => red, actual => green }.map { |folder, image| File.size(image.write(File.join(folder, "a.png"))) }
+      expect(sizes.uniq.length).to eq(1)
+      expect(folders.compare(output: Pathname(output)).map(&:status)).to eq([:changed])
+      expect(Dir.children(output)).to include("a.expected.png", "a.actual.png", "a.diff.png")
+      red.write(File.join(actual, "a.png"))
+      expect(folders.compare(output: "#{output}/").map(&:status)).to eq([:same])
+      expect(Dir.glob("**/*.png", base: output)).to eq([])
+    end
+  end
+
   it "rejects folders that it cannot compare" do
     Dir.mktmpdir do |directory|
       images, empty = %w[images empty].map { |name| File.join(directory, name).tap { |path| Dir.mkdir(path) } }
@@ -838,6 +900,12 @@ RSpec.describe Lookalike do
       expect(html).to match(/max-width:100%[^}]*}\.compare img/)
       box, *images = html[%r{<div class='compare'[^>]*>.*?page.*?</div>}].scan(/style='width:([^']+)'/).flatten.last(3)
       expect([box, *images]).to eq(["200px", "100.0%", "25.0%"])
+      # Files without a size take the space of one pixel.
+      expect(html).to include("<div class='compare' style='width:1px'><img src='cut.expected.png' alt='expected' style='width:100.0%'>")
+      Tessel::Image.new(66, 9).write(File.join(directory, "page.actual.png"))
+      Tessel::Image.new(97, 9).write(File.join(directory, "page.expected.png"))
+      expect(File.read(Lookalike::Report.new(directory).write)).to include("alt='actual' style='width:68.0412%'")
+      expect(File.read(Lookalike::Report.new(File.join(directory, "not", "there")).write)).to include("<title>Lookalike</title>")
     end
   end
 
@@ -1015,6 +1083,11 @@ RSpec.describe Lookalike do
       expect(described_class.compare(still, play.call([0, 0, 0, 2], [0.1, 0.2, 0.3, 0.4]))).to have_attributes(match?: false, animation_change: "frame 3 of 4", diff_pixels: 2)
       expect(described_class.compare(still, play.call([0] * 4, [0.1, 0.2, 0.3, 0.45678]))).to have_attributes(match?: false, animation_change: "frame 3 lasts 0.457 s, not 0.4", diff_pixels: 0)
       expect(described_class.compare(play.call([0], [0.1]), play.call([0], [0.9]))).to be_match
+      expect(described_class.compare(play.call([0, 0], [0.1, 0.2]), play.call([0, 0], [0.1, 0.3]))).to have_attributes(match?: false, animation_change: "frame 1 lasts 0.3 s, not 0.2")
+      expect(described_class.compare(play.call([0, 0], [0.001, 0.2]), play.call([0, 0], [0.002, 0.2]))).to have_attributes(match?: false, animation_change: "frame 0 lasts 0.002 s, not 0.001")
+      expect(described_class.compare(still, play.call([0, 1], [0.1, 0.2]))).to have_attributes(match?: false, animation_change: "frame 1 of 4")
+      # Of frames with as many differences, the first one is shown.
+      expect(described_class.compare(still, play.call([0, 1, 1, 0], [0.1, 0.2, 0.3, 0.4]).tap { |other| other.frames[2].flip_horizontal.then { |frame| other.frames[2].blit(frame, 0, 0, blend: :copy) } }, max_diff_pixels: 1).bounding_box).to eq([0, 0, 1, 1])
     end
 
     it "keeps them as snapshots, whose durations a file rounds" do

@@ -160,8 +160,6 @@ module Lookalike
 
     # The control chunk of an animated PNG file comes before the image, which is the first frame only.
     def animated_file?(path)
-      return false unless File.file?(path)
-
       bytes = File.binread(path)
       bytes.start_with?("GIF8") || (bytes.start_with?(Tessel::SIGNATURE) && bytes[/acTL|IDAT/n] == "acTL")
     end
@@ -337,12 +335,6 @@ module Lookalike
         0.29889531 * red + 0.58662247 * green + 0.11448223 * blue
       end
     end
-
-    module_function
-
-    def detect?(image, x, y, other)
-      Detector.new(image, other).antialiased?(x, y)
-    end
   end
 
   module DiffRenderer
@@ -351,10 +343,6 @@ module Lookalike
     private_constant :THIRDS
 
     module_function
-
-    def render(expected, actual, mode: :channel, threshold: 0.1, max_delta: 0, ignore_antialiasing: false)
-      measure(expected, actual, mode: mode, threshold: threshold, max_delta: max_delta, allowed_pixels: 0, ignore_antialiasing: ignore_antialiasing).first
-    end
 
     # Returns the diff image followed by the values of Metrics.compare.
     def measure(expected, actual, **options)
@@ -437,20 +425,13 @@ module Lookalike
       diff_image.fill_rect(0, overlap_height, width, height - overlap_height, [255, 0, 0, 255])
       left = overlap_height < height ? 0 : overlap_width
       top = overlap_width < width ? 0 : overlap_height
-      dimension_box = [left, top, width - left, height - top]
       dimension_diff = width * height - overlap_width * overlap_height
       if dimension_diff.positive?
         diff += dimension_diff
         maximum = [maximum, 255].max
-        if box
-          x0 = [box[0], dimension_box[0]].min
-          y0 = [box[1], dimension_box[1]].min
-          x1 = [box[0] + box[2] - 1, dimension_box[0] + dimension_box[2] - 1].max
-          y1 = [box[1] + box[3] - 1, dimension_box[1] + dimension_box[3] - 1].max
-          box = [x0, y0, x1 - x0 + 1, y1 - y0 + 1]
-        else
-          box = dimension_box
-        end
+        # The strip reaches the right and the bottom edge.
+        left, top = [left, box[0]].min, [top, box[1]].min if box
+        box = [left, top, width - left, height - top]
       end
       return Result.new(expected: expected, actual: original, diff_pixels: diff, max_delta: maximum, bounding_box: box, diff_image: diff_image, mode: mode, matched: false)
     end
@@ -661,7 +642,6 @@ module Lookalike
     def compare(output: nil, jobs: 1, **options)
       raise ArgumentError, "jobs must be a positive integer" unless jobs.is_a?(Integer) && jobs.positive?
 
-      output = output.to_s.chomp("/") if output
       names = [@expected, @actual].flat_map { |folder| names_in(folder, output) }.uniq.sort
       raise ArgumentError, "no PNG files in #{@expected} or #{@actual}" if names.empty?
 
