@@ -411,6 +411,15 @@ RSpec.describe Lookalike do
     expect(recorded).to eq([["ui/new", "dark", "updated", 0, nil, true], ["ui/new", "dark", "pending", 0, nil, true], ["ui/new", "dark", "failed", 2, nil, false]])
   end
 
+  it "takes the path of an image file" do
+    with_snapshots(update: "1") do |config|
+      path = File.join(File.dirname(config.output_dir), "drawn.png")
+      Tessel::Image.new(2, 1, fill: "#123456").write(path)
+      expect(Lookalike.assert_snapshot(path, "drawn")).to be_match
+      expect(Tessel.read(File.join(config.snapshot_dir, "drawn.png")).bytes).to eq("\x12\x34\x56\xFF".b * 2)
+    end
+  end
+
   it "accepts names of folders and files inside the snapshot folder only" do
     store = Lookalike::Store.new(Lookalike::Config.new)
     expect(store.path("a..b/c.d")).to eq("test/snapshots/a..b/c.d.png")
@@ -434,6 +443,7 @@ RSpec.describe Lookalike do
     end
     error = Lookalike::Mismatch.new("home", result: nil, actual_path: "tmp/lookalike/home.actual.png", missing: true)
     expect(error.message).to end_with("  to approve  : lookalike approve home")
+    expect(Lookalike::Mismatch.new("home", result: nil, missing: true).message).to eq("Snapshot missing: home\n  expected    : \n  actual      : ")
   end
 
   {
