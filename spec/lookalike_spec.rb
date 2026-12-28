@@ -34,6 +34,97 @@ RSpec.describe Lookalike do
     expect(equal.map(&:last).tally).to eq([0, 0, 0, 255] => 1, [30, 20, 10, 255] => 8)
   end
 
+  # Counts, measures, and marks the pixels that differ one by one. A pixel that only one image has always differs.
+  def differences(expected, actual)
+    width, height = [expected.width, actual.width].max, [expected.height, actual.height].max
+    marks = Tessel::Image.new(width, height)
+    places = height.times.to_a.product(width.times.to_a).filter_map do |y, x|
+      before, after = [expected, actual].map { |image| image[x, y] if x < image.width && y < image.height }
+      delta = before && after ? yield(before, after) : 255
+      marks[x, y] = delta.nil? ? [*before.first(3).map { |channel| channel / 3 }, 255] : [255, before && after ? before[1] / 2 : 0, 0, 255]
+      [x, y, delta] if delta
+    end
+    columns, rows = places.map(&:first).minmax, places.map { |place| place[1] }.minmax
+    [places.length, places.map(&:last).max, [columns[0], rows[0], columns[1] - columns[0] + 1, rows[1] - rows[0] + 1], marks.bytes]
+  end
+
+  def noise(random, width, height)
+    Tessel::Image.from_rgba(width, height, Array.new(width * height * 4) { |index| index % 4 == 3 ? [255, 255, 128, 0].sample(random: random) : random.rand(256) }.pack("C*"))
+  end
+
+  it "finds the same pixels as a comparison of one pixel after the other, also for images of different sizes" do
+    random = Random.new(3)
+    { [9, 7] => [9, 7], [9, 5] => [7, 5], [6, 5] => [6, 8], [5, 4] => [8, 6], [8, 3] => [4, 6] }.each do |before, after|
+      expected = noise(random, *before)
+      actual = Tessel::Image.new(*after).blit(expected, 0, 0, blend: :copy)
+      shared = before.zip(after).map(&:min)
+      4.times do
+        x, y = shared.map { |side| 1 + random.rand(side - 2) }
+        actual[x, y] = actual[x, y].tap { |color| color[random.rand(3)] ^= 1 << random.rand(8) }
+      end
+      actual[1, 1] = actual[1, 1].tap { |color| color[3] ^= 64 }
+
+      result = Lookalike.compare(expected, actual, mode: :channel, max_delta: 3)
+      count, maximum, box, marks = differences(expected, actual) { |left, right| left.zip(right).map { |a, b| (a - b).abs }.max.then { |delta| delta if delta > 3 } }
+      expect([result.diff_pixels, result.max_delta, result.bounding_box, result.match?]).to eq([count, maximum, box, false])
+      expect(result.diff_image.bytes).to eq(marks)
+      expect([result.expected, result.actual]).to eq([expected, actual])
+    end
+  end
+
+  it "measures the perceptual distance of two colors on white in the YIQ color space" do
+    random = Random.new(4)
+    on_white = ->(color) { color.first(3).map { |channel| (channel * color[3] + 255 * (255 - color[3])) / 255r / 255 } }
+    matrix = [[0.29889531, 0.58662247, 0.11448223], [0.59597799, -0.27417610, -0.32180189], [0.21147017, -0.52261711, 0.31114694]]
+    distance = lambda do |left, right|
+      change = on_white.call(left).zip(on_white.call(right)).map { |a, b| a - b }
+      axes = matrix.map { |row| row.zip(change).sum { |factor, channel| factor * channel } }
+      Math.sqrt(axes.zip([0.5053, 0.299, 0.1957]).sum { |axis, weight| weight * axis**2 })
+    end
+    expected, actual = Array.new(2) { noise(random, 12, 9) }
+    [0, 0.1, 0.3].each do |threshold|
+      result = Lookalike.compare(expected, actual, threshold: threshold)
+      count, _maximum, box, marks = differences(expected, actual) { |left, right| distance.call(left, right).then { |delta| delta if delta > threshold } }
+
+      expect([result.diff_pixels, result.bounding_box, result.mode]).to eq([count, box, :perceptual])
+      expect(result.diff_image.bytes).to eq(marks)
+    end
+    40.times do
+      pair = Array.new(2) { noise(random, 1, 1) }
+      expect(Lookalike.compare(*pair).max_delta).to eq((distance.call(*pair.map { |image| image[0, 0] }) * 255).round)
+    end
+    invisible = [[200, 0, 0, 0], [0, 90, 0, 0]].map { |color| Tessel::Image.new(1, 1, fill: color) }
+    expect(Lookalike.compare(*invisible, threshold: 0).match?).to be(true)
+  end
+
+  it "takes a pixel for antialiasing when both images have contrast around it and it lies between in one" do
+    random = Random.new(6)
+    levels = [0, 5, 6, 25, 26, 30, 128, 249, 250, 255]
+    8.times do |round|
+      expected, actual = Array.new(2) do
+        base = levels.sample(random: random)
+        near = levels.select { |level| (level - base).abs <= [30, 255][round % 2] }
+        Tessel::Image.from_rgba(7, 6, Array.new(42) { [near.sample(random: random)] * 3 + [255] }.flatten.pack("C*"))
+      end
+      between = lambda do |image, x, y|
+        around = [y - 1, y, y + 1].product([x - 1, x, x + 1]).filter_map { |b, a| image[a, b][0] if a.between?(0, 6) && b.between?(0, 5) }
+        # A tenth of the range from black to white is contrast, and a fiftieth is far enough from both ends.
+        next if around.max - around.min < 26
+
+        image[x, y][0].between?(around.min + 6, around.max - 6)
+      end
+      result = Lookalike.compare(expected, actual, threshold: 0, ignore_antialiasing: true)
+      yellow, others = 6.times.to_a.product(7.times.to_a).select { |y, x| expected[x, y] != actual[x, y] }.partition do |y, x|
+        found = [expected, actual].map { |image| between.call(image, x, y) }
+        found.none?(&:nil?) && found.any?
+      end
+
+      expect(yellow.map { |y, x| result.diff_image[x, y] }.uniq - [[255, 220, 0, 255]]).to eq([])
+      expect(others.map { |y, x| result.diff_image[x, y] }.uniq - levels.map { |level| [255, level / 2, 0, 255] }).to eq([])
+      expect([result.diff_pixels, result.match?]).to eq([others.length, others.empty?])
+    end
+  end
+
   it "writes a missing snapshot unless CI is set" do
     outcomes = ["", "false", "true", "1"].map do |ci|
       with_snapshots(ci:) { Lookalike.assert_snapshot(Tessel::Image.new(1, 1), "new") }
@@ -63,6 +154,39 @@ RSpec.describe Lookalike do
     expect(result.bounding_box).to eq([1, 0, 1, 1])
     expect(result.diff_image.width).to eq(2)
     expect(result.diff_image.height).to eq(1)
+  end
+
+  it "accepts the ends of each range of an option and nothing beyond them" do
+    images = [Tessel::Image.new(1, 1, fill: "#000000"), Tessel::Image.new(1, 1, fill: "#ffffff")]
+    compare = ->(**options) { Lookalike.compare(*images, **options).match? }
+
+    expect([compare.call(mode: "channel", max_delta: 254), compare.call(mode: "channel", max_delta: 255), compare.call(mode: :channel, max_delta: 0)]).to eq([false, true, false])
+    expect([compare.call(threshold: 0), compare.call(threshold: "0.8"), compare.call(max_diff_pixels: 0), compare.call(allowed_pixels: 0, max_diff_pixels: 1)]).to eq([false, true, false, true])
+    expect([compare.call(max_diff_ratio: 0), compare.call(max_diff_ratio: 1)]).to eq([false, true])
+    { { mode: :unknown } => "unknown comparison mode: unknown; use channel or perceptual", { max_delta: 256 } => "max delta must be between 0 and 255",
+      { max_delta: -1 } => "max delta must be between 0 and 255", { max_diff_pixels: -1 } => "allowed pixels must not be negative",
+      { threshold: -0.1 } => "threshold must be finite and non-negative" }.each do |options, message|
+      expect { compare.call(**options) }.to raise_error(ArgumentError, message)
+    end
+    %i[max_delta max_diff_pixels max_diff_ratio threshold].each { |name| expect { compare.call(name => "many") }.to raise_error(ArgumentError, /"many"/) }
+  end
+
+  it "starts with the settings of the README and keeps those of each variant" do
+    config = Lookalike::Config.new
+    expect([config.snapshot_dir, config.output_dir, config.default_mode, config.threshold, config.max_diff_pixels, config.max_diff_ratio, config.variants])
+      .to eq(["test/snapshots", "tmp/lookalike", :perceptual, 0.1, 0, 0, {}])
+
+    with_snapshots(update: "true") do
+      Lookalike.configure { |settings| settings.variant("metal", mode: :channel, max_delta: 2) }
+      image = Tessel::Image.new(1, 1, fill: [100, 100, 100, 255])
+      Lookalike.assert_snapshot(image, "scene", variant: :metal)
+      ENV.delete("LOOKALIKE_UPDATE")
+      near, far = [102, 103].map { |value| Tessel::Image.new(1, 1, fill: [value, 100, 100, 255]) }
+      expect(Lookalike.assert_snapshot(near, "scene", variant: "metal")).to have_attributes(match?: true, mode: :channel)
+      expect { Lookalike.assert_snapshot(far, "scene", variant: "metal") }.to raise_error(Lookalike::Mismatch)
+      expect(Lookalike.assert_snapshot(far, "scene", variant: "metal", max_delta: 3)).to be_match
+      expect(Lookalike.config.options_for(:other)).to eq({})
+    end
   end
 
   it "rejects non-finite perceptual thresholds" do
@@ -186,6 +310,72 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "tells everything about a mismatch, and records it for the report" do
+    with_snapshots(update: "home,scene*,other") do |config|
+      before = Tessel::Image.new(3, 1, fill: "#ffffff")
+      expect(Lookalike.assert_snapshot(before, "scene 1")).to have_attributes(match?: true, diff_pixels: 0)
+      ENV.delete("LOOKALIKE_UPDATE")
+      after = Tessel::Image.new(3, 2, fill: "#ffffff").fill_rect(0, 0, 1, 1, "#fffffa")
+      error = begin
+        Lookalike.assert_snapshot(after, "scene 1", mode: :channel)
+      rescue Lookalike::Mismatch => e
+        e
+      end
+      paths = ["#{config.snapshot_dir}/scene 1.png", "#{config.output_dir}/scene 1.actual.png", "#{config.output_dir}/scene 1.diff.png"]
+      expect([error.name, error.expected_path, error.actual_path, error.diff_path]).to eq(["scene 1", *paths])
+      expect(error.message).to eq(<<~TEXT.chomp)
+        Snapshot mismatch: scene 1
+          size        : expected 3x1, actual 3x2
+          diff pixels : 4
+          diff ratio  : 0.66667
+          max delta   : 255
+          diff bbox   : [0, 0, 3, 2]
+          expected    : #{paths[0]}
+          actual      : #{paths[1]}
+          diff        : #{paths[2]}
+          to approve  : lookalike approve scene\\ 1 --snapshots #{config.snapshot_dir} --output #{config.output_dir}
+      TEXT
+      expect(Lookalike::Report.new(config.output_dir).results).to eq([{ "match" => false, "diff_pixels" => 4, "diff_ratio" => 4 / 6.0, "max_delta" => 255, "bounding_box" => [0, 0, 3, 2], "mode" => "channel",
+                                                                        "name" => "scene 1", "variant" => nil, "status" => "failed", "expected" => paths[0], "actual" => paths[1], "diff" => paths[2] }])
+
+      ENV["LOOKALIKE_UPDATE"] = "other,scene*"
+      expect(Lookalike.assert_snapshot(after, "scene 1")).to have_attributes(match?: true, diff_pixels: 0)
+      expect(Tessel.read(paths[0]).bytes).to eq(after.bytes)
+      expect(Lookalike::Report.new(config.output_dir).results.first).to include("status" => "updated", "diff_pixels" => 3, "diff" => paths[2])
+      ENV["LOOKALIKE_UPDATE"] = "other"
+      expect { Lookalike.assert_snapshot(before, "scene 1") }.to raise_error(Lookalike::Mismatch)
+    end
+  end
+
+  it "records what happens to a snapshot that does not exist yet" do
+    recorded = ["", nil, "1"].map do |ci|
+      with_snapshots(ci: ci && "true", update: ci == "" ? "1" : nil) do |config|
+        begin
+          Lookalike.assert_snapshot(Tessel::Image.new(2, 1, fill: "#000000"), "ui/new", variant: :dark)
+        rescue Lookalike::Pending => e
+          expect(e.message).to eq("created new snapshot: #{config.snapshot_dir}/ui/new.png")
+        rescue Lookalike::Mismatch => e
+          expect(e.message).to eq("Snapshot missing: ui/new\n  expected    : #{config.snapshot_dir}/ui/new.png\n  actual      : #{config.output_dir}/ui/new@dark.actual.png\n" \
+                                  "  to approve  : lookalike approve ui/new@dark --snapshots #{config.snapshot_dir} --output #{config.output_dir}")
+        end
+        result, = Lookalike::Report.new(config.output_dir).results
+        expect([result["expected"], result["actual"]]).to eq(["#{config.snapshot_dir}/ui/new.png", "#{config.output_dir}/ui/new@dark.actual.png"])
+        result.values_at("name", "variant", "status", "diff_pixels", "diff") + [File.file?(result["expected"])]
+      end
+    end
+
+    expect(recorded).to eq([["ui/new", "dark", "updated", 0, nil, true], ["ui/new", "dark", "pending", 0, nil, true], ["ui/new", "dark", "failed", 2, nil, false]])
+  end
+
+  it "accepts names of folders and files inside the snapshot folder only" do
+    store = Lookalike::Store.new(Lookalike::Config.new)
+    expect(store.path("a..b/c.d")).to eq("test/snapshots/a..b/c.d.png")
+    expect(store.output_path(:home, "diff", variant: "x_1-B")).to eq("tmp/lookalike/home@x_1-B.diff.png")
+    ["", "/a", "\\a", "a\\b", "a\0b", "..", "a/../b", "C:a", "z:/a"].each { |name| expect { store.path(name) }.to raise_error(ArgumentError, "snapshot name must be relative") }
+    ["", "a/b", "a b", "a\n"].each { |variant| expect { store.path("a", variant: variant) }.to raise_error(ArgumentError, "invalid snapshot variant") }
+    expect { store.output_path("a", "other") }.to raise_error(ArgumentError, "invalid output suffix")
+  end
+
   it "names the command that approves a failed snapshot" do
     with_snapshots(update: "1") do |config|
       Lookalike.assert_snapshot(Tessel::Image.new(2, 2, fill: "#ffffff"), "ui/two words")
@@ -249,6 +439,48 @@ RSpec.describe Lookalike do
     test = Class.new { include Lookalike::Assertions }.new
     allow(RSpec).to receive(:current_example).and_return(double(full_description: "long " * 60))
     expect { test.assert_snapshot(Tessel::Image.new(1, 1)) }.to raise_error(ArgumentError, /pass a snapshot name/)
+  end
+
+  it "tells each test framework about new and changed snapshots in its own way" do
+    frameworks = { Lookalike::Assertions => { pend: :pend, flunk: :flunk }, Lookalike::Minitest => { skip: :skip, flunk: :flunk }, Lookalike::TestUnit => { pend: :pend, flunk: :flunk } }
+    frameworks.each do |mixin, methods|
+      test = Class.new do
+        include Lookalike::Assertions
+        include mixin
+        methods.each { |name, tag| define_method(name) { |message| throw(tag, "#{tag}: #{message.lines.first.chomp}") } }
+      end.new
+      with_snapshots do |config|
+        expect(catch(methods.keys.first) { test.assert_snapshot(Tessel::Image.new(1, 1), "scene") }).to eq("#{methods.keys.first}: created new snapshot: #{config.snapshot_dir}/scene.png")
+        expect(test.assert_snapshot(Tessel::Image.new(1, 1), "scene")).to be_match
+        expect(catch(:flunk) { test.assert_snapshot(Tessel::Image.new(2, 1), "scene") }).to eq("flunk: Snapshot mismatch: scene")
+      end
+    end
+
+    skipping = Class.new { include Lookalike::Assertions; def skip(message) = throw(:skip, message) }.new
+    plain = Class.new { include Lookalike::Assertions }.new
+    with_snapshots do
+      expect(catch(:skip) { skipping.assert_snapshot(Tessel::Image.new(1, 1), "scene") }).to start_with("created new snapshot")
+      expect { plain.assert_snapshot(Tessel::Image.new(1, 1), "other") }.to raise_error(Lookalike::Pending)
+      expect { plain.assert_snapshot(Tessel::Image.new(2, 1), "other") }.to raise_error(Lookalike::Mismatch)
+    end
+  end
+
+  it "makes names from the class and the method of a test, and numbers them" do
+    allow(RSpec).to receive(:current_example).and_return(nil)
+    named = Struct.new(:method_name) { include Lookalike::Assertions }
+    stub_const("UI::BadgeTest", named)
+    other = Struct.new(:name) { include Lookalike::Assertions }
+    stub_const("CardTest", other)
+    with_snapshots(update: "1") do |config|
+      badge = named.new("test_it's 100%_ok!")
+      3.times { badge.assert_snapshot(Tessel::Image.new(1, 1)) }
+      other.new("test_wide").assert_snapshot(Tessel::Image.new(1, 1))
+      other.new("n" * 191).assert_snapshot(Tessel::Image.new(1, 1))
+      expect { other.new("n" * 192).assert_snapshot(Tessel::Image.new(1, 1)) }.to raise_error(ArgumentError, "the name of this test is too long for a file, so pass a snapshot name")
+
+      expect(Dir.glob("**/*.png", base: config.snapshot_dir))
+        .to contain_exactly("UI-BadgeTest/test_it-s-100-_ok.png", "UI-BadgeTest/test_it-s-100-_ok-2.png", "UI-BadgeTest/test_it-s-100-_ok-3.png", "CardTest/test_wide.png", "CardTest/#{"n" * 191}.png")
+    end
   end
 
   it "ignores differences inside chosen regions" do
@@ -445,6 +677,62 @@ RSpec.describe Lookalike do
     end
   end
 
+  it "compares two folders from Ruby and writes a report about them" do
+    Dir.mktmpdir do |directory|
+      expected, actual = %w[old new].map { |name| File.join(directory, name).tap { |path| FileUtils.mkdir_p(File.join(path, "sub")) } }
+      image = Tessel::Image.new(3, 2, fill: "#336699")
+      [expected, actual].each { |folder| image.write(File.join(folder, "same.png")) }
+      image.write(File.join(expected, "sub/gone.png"))
+      image.write(File.join(actual, "added.png"))
+      image.write(File.join(expected, "wide.png"))
+      Tessel::Image.new(4, 2, fill: "#336699").write(File.join(actual, "wide.png"))
+      image.write(File.join(expected, "near.png"))
+      Tessel::Image.new(3, 2, fill: "#33669a").write(File.join(actual, "near.png"))
+      image.write(File.join(expected, "bad.png"))
+      File.write(File.join(actual, "bad.png"), "bad")
+      folders = described_class::Folders.new("#{expected}/", Pathname(actual))
+      output = File.join(actual, "report")
+
+      entries = 2.times.map { folders.compare(output: "#{output}/", mode: :channel, max_delta: 1) }.last
+      broken = "#{actual}/bad.png: unknown image format"
+      expect(entries.map(&:to_a)).to eq([["added", :new, 6, nil, [0, 0, 3, 2], nil, nil], ["bad", :broken, nil, nil, nil, broken, nil], ["near", :same, 0, nil, nil, nil, nil], ["same", :same, 0, nil, nil, nil, nil],
+                                         ["sub/gone", :missing, 6, nil, [0, 0, 3, 2], nil, nil], ["wide", :changed, 2, "expected 3x2, actual 4x2", [3, 0, 1, 2], nil, nil]])
+      expect(Dir.glob("**/*.png", base: output)).to contain_exactly("added.actual.png", "sub/gone.expected.png", "wide.actual.png", "wide.diff.png", "wide.expected.png")
+      expect(Tessel.read(File.join(output, "wide.diff.png"))[3, 1]).to eq([255, 0, 0, 255])
+      report = described_class::Report.new(output)
+      results = report.results.to_h { |result| [result["name"], result] }
+      expect(results.transform_values { |result| result["status"] }).to eq("added" => "failed", "bad" => "broken", "near" => "passed", "same" => "passed", "sub/gone" => "failed", "wide" => "failed")
+      expect(results["wide"]).to include("expected" => "#{expected}/wide.png", "actual" => "#{actual}/wide.png", "diff" => "#{output}/wide.diff.png", "mode" => "channel", "max_delta" => 255)
+      expect(results["added"]).to include("diff" => nil, "match" => false, "max_delta" => 255, "diff_ratio" => 1.0)
+      expect(report.to_markdown).to eq(<<~TEXT)
+        ### Snapshots: 1 broken, 3 failed, 2 passed
+
+        | Snapshot | Status | Difference |
+        | --- | --- | --- |
+        | bad | broken | #{broken} |
+        | added | failed | no expected image |
+        | sub/gone | failed | no actual image |
+        | wide | failed | 2 pixels (25.00%) in 3,0,1,2 |
+      TEXT
+      html = File.read(File.join(output, "index.html"))
+      expect(html).to include("<h1>1 broken, 3 failed, 2 passed</h1><section><h2>bad</h2><p>broken, #{broken}</p></section><section><h2>added</h2>")
+      expect(html.scan(%r{<h2>(.*?)</h2><p>(.*?)</p>})).to eq([["bad", "broken, #{broken}"], ["added", "failed, 6 differing pixels in 0,0,3,2"], ["sub/gone", "failed, 6 differing pixels in 0,0,3,2"],
+                                                               ["wide", "failed, 2 differing pixels in 3,0,1,2 (expected 3x2, actual 4x2)"]])
+      expect(html).to include("<p>no expected image yet</p><img src='added.actual.png' alt='actual'></section>", "<p>no actual image</p><img src='sub/gone.expected.png' alt='expected'></section>",
+                              "<div class='compare' style='width:4px'><img src='wide.expected.png' alt='expected' style='width:75.0%'><img class='actual' src='wide.actual.png' alt='actual' style='width:100.0%'></div>" \
+                              "<img src='wide.diff.png' alt='difference'></section>")
+      expect(JSON.parse(File.read(File.join(output, "results.json")))).to eq(report.results)
+
+      expect(folders.compare(output: output, jobs: 3, mode: :channel, max_delta: 1)).to eq(entries)
+      expect { folders.compare(jobs: 0) }.to raise_error(ArgumentError, "jobs must be a positive integer")
+      expect { folders.compare(jobs: 1.5) }.to raise_error(ArgumentError, "jobs must be a positive integer")
+      expect { folders.compare(output: directory) }.to raise_error(ArgumentError, "the output must not be a folder that holds #{expected}")
+      expect { folders.compare(output: actual) }.to raise_error(ArgumentError, "the output must not be a folder that holds #{actual}")
+      expect { described_class::Folders.new(expected, "#{actual}/none").compare }.to raise_error(ArgumentError, "not a folder: #{actual}/none")
+      expect(folders.compare(mode: :channel, max_delta: 1).map(&:name)).to include("report/wide.diff")
+    end
+  end
+
   it "rejects folders that it cannot compare" do
     Dir.mktmpdir do |directory|
       images, empty = %w[images empty].map { |name| File.join(directory, name).tap { |path| Dir.mkdir(path) } }
@@ -495,6 +783,9 @@ RSpec.describe Lookalike do
       report = Lookalike::Report.new(output)
       report.record("badge/pass", result, status: "passed", variant: "macos", expected_path: "", actual_path: "")
       expect(run_cli(*command)).to eq(["#{snapshots}/badge/old.png\n#{snapshots}/badge/old@linux.png\n", 1])
+      expect(report.unused(snapshots)).to eq(["#{snapshots}/badge/old.png", "#{snapshots}/badge/old@linux.png"])
+      expect { Lookalike::Report.new(snapshots).unused(snapshots) }.to raise_error(ArgumentError, "no results in #{snapshots}, run the tests first")
+      File.write(File.join(output, "results", "damaged.json"), "{")
 
       report.record("badge/old", result, status: "passed", expected_path: "", actual_path: "")
       expect(run_cli(*command)).to eq(["", 0])
@@ -712,6 +1003,18 @@ RSpec.describe Lookalike do
       expect(described_class.compare(animation, animation(count: 3))).to have_attributes(match?: false, animation_change: "expected 4 frames, actual 3")
       expect(described_class.compare(animation(delay: 0.1), animation(delay: 0.2))).to have_attributes(match?: false, animation_change: "frame 0 lasts 0.2 s, not 0.1")
       expect(described_class.compare(animation.frames.first, animation)).to have_attributes(match?: false, animation_change: "expected 1 frames, actual 4")
+    end
+
+    it "reports the frame with the most differences within the limits, and ignores tiny changes of the durations" do
+      frames = ->(counts) { counts.map { |count| Tessel::Image.new(9, 1, fill: "#ffffff").fill_rect(0, 0, count, 1, "#000000") } }
+      play = ->(counts, delays) { Flipbook::Animation.new(frames: frames.call(counts), delays: delays, loop: true) }
+      still = play.call([0] * 4, [0.1, 0.2, 0.3, 0.4])
+
+      expect(described_class.compare(still, play.call([1, 3, 2, 3], [0.1, 0.2, 0.3, 0.4]), max_diff_pixels: 3)).to have_attributes(match?: true, diff_pixels: 3, animation_change: nil)
+      expect(described_class.compare(still, play.call([0] * 4, [0.1, 0.2, 0.3009, 0.4]))).to be_match
+      expect(described_class.compare(still, play.call([0, 0, 0, 2], [0.1, 0.2, 0.3, 0.4]))).to have_attributes(match?: false, animation_change: "frame 3 of 4", diff_pixels: 2)
+      expect(described_class.compare(still, play.call([0] * 4, [0.1, 0.2, 0.3, 0.45678]))).to have_attributes(match?: false, animation_change: "frame 3 lasts 0.457 s, not 0.4", diff_pixels: 0)
+      expect(described_class.compare(play.call([0], [0.1]), play.call([0], [0.9]))).to be_match
     end
 
     it "keeps them as snapshots, whose durations a file rounds" do
