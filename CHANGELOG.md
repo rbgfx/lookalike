@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.8.1] - 2026-12-30
 
 - Print errors of the command also with `RUBYOPT=-W0`, which turns warnings off.
 - Reports and `approve --all` find the images in an output folder whose path has brackets or braces, such as `out [1]`. They found none without a word.
